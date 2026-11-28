@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chuyển Đổi Đường / Vùng &amp; Xóa Thuộc Tính KML</title>
-  <link rel="stylesheet" href="styles.css?v=13">
+  <link rel="stylesheet" href="styles.css?v=14">
 </head>
 <body>
   <main class="app-shell">
@@ -99,8 +99,8 @@
             </svg>
           </div>
           <div class="drop-feature-text">
-            <b>Lọc &amp; Xóa Đối tượng Hàng loạt</b>
-            <small>Tìm kiếm, lọc và đánh dấu xóa nhanh theo mã đất, kiểu hình học, màu hoặc số đỉnh</small>
+            <b>Lọc Nét Trùng &amp; Xóa Hàng loạt</b>
+            <small>Tự động bắt nét vẽ trùng, nét đè lên nhau và lọc xóa nhanh theo mã đất, kiểu, màu</small>
           </div>
         </div>
 
@@ -226,6 +226,14 @@
               </svg>
               <span>Bộ lọc xóa thuộc tính…</span>
             </button>
+            <button id="open-duplicate-filter" type="button" class="btn-duplicate-tool" title="Phát hiện và tùy chọn xóa các nét bị trùng hoặc nằm đè lên nhau">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="8" y="8" width="13" height="13" rx="2"></rect>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+              </svg>
+              <span>Lọc nét trùng / đè nhau…</span>
+              <span id="dup-toolbar-badge" class="dup-toolbar-badge" hidden>0</span>
+            </button>
           </div>
 
           <span class="separator"></span>
@@ -345,6 +353,14 @@
             </div>
             <button id="detail-search-button" type="button">Tìm kiếm</button>
             <button id="detail-show-all" type="button">Hiện tất cả</button>
+            <button id="detail-filter-dup" type="button" class="btn-duplicate-soft" title="Chỉ hiển thị các đối tượng bị trùng hoặc đè lên nhau">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="8" y="8" width="13" height="13" rx="2"></rect>
+                <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+              </svg>
+              <span>Chỉ hiện nét trùng</span>
+              <span id="detail-dup-count" class="dup-inline-count" hidden>0</span>
+            </button>
             <span class="separator"></span>
             <button id="mark-selected" type="button" class="btn-danger-soft">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -681,6 +697,156 @@
     </form>
   </dialog>
 
+  <dialog id="duplicate-dialog" class="modal duplicate-modal">
+    <div class="dup-modal-shell">
+      <header class="modal-header dup-modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon dup-modal-icon">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="8" y="8" width="13" height="13" rx="2"></rect>
+              <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+            </svg>
+          </div>
+          <div>
+            <h2>Bộ Lọc &amp; Xóa Nét Trùng / Đè Lên Nhau</h2>
+            <p>Tự động phát hiện các đường, vùng có tọa độ trùng khít, vẽ ngược chiều hoặc đoạn thẳng nằm đè lên nhau</p>
+          </div>
+        </div>
+        <button type="button" class="icon-button" id="close-duplicate" aria-label="Đóng">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+
+      <div class="dup-config-panel">
+        <div class="dup-controls-grid">
+          <div class="dup-field">
+            <label for="dup-mode">1. Chế độ phát hiện nét trùng / đè</label>
+            <select id="dup-mode">
+              <option value="all_overlap" selected>Trùng khít 100% &amp; Nét ngắn đè hoàn toàn lên nét dài (Khuyên dùng)</option>
+              <option value="exact">Chỉ nét trùng khít 100% toàn bộ đỉnh (Cùng chiều &amp; Ngược chiều)</option>
+              <option value="partial_50">Nét trùng hoặc đè một phần (≥ 50% chiều dài / số đoạn)</option>
+              <option value="any_segment">Mọi nét có ít nhất 1 đoạn thẳng đè lên nhau (≥ 1 đoạn)</option>
+            </select>
+          </div>
+
+          <div class="dup-field">
+            <label for="dup-scope">2. Phạm vi so sánh hình học</label>
+            <select id="dup-scope">
+              <option value="same_type" selected>Trong cùng kiểu hình học (Đường ↔ Đường, Vùng ↔ Vùng)</option>
+              <option value="cross_type">Quét chéo mọi kiểu (Bắt cả Đường đè lên cạnh Vùng &amp; ngược lại)</option>
+              <option value="line_on_polygon">Chỉ lọc Đường (LineString) nằm đè lên cạnh Vùng (Polygon)</option>
+            </select>
+          </div>
+
+          <div class="dup-field">
+            <label for="dup-tolerance">3. Sai số khoảng cách cho phép</label>
+            <select id="dup-tolerance">
+              <option value="0">0 m — Chính xác tuyệt đối tọa độ</option>
+              <option value="0.001">1 mm (0.001 m)</option>
+              <option value="0.01" selected>1 cm (0.01 m) — Khuyên dùng</option>
+              <option value="0.05">5 cm (0.05 m)</option>
+              <option value="0.1">10 cm (0.10 m)</option>
+              <option value="0.5">50 cm (0.50 m)</option>
+              <option value="1">1 mét (1.00 m)</option>
+            </select>
+          </div>
+
+          <div class="dup-field">
+            <label for="dup-priority">4. Quy tắc ưu tiên giữ lại (Bản gốc)</label>
+            <select id="dup-priority">
+              <option value="keep_first" selected>Giữ đối tượng xuất hiện trước / nét dài hơn (Xóa nét sau)</option>
+              <option value="keep_longest">Luôn giữ đối tượng dài hơn / nhiều đỉnh hơn (Ưu tiên Vùng)</option>
+              <option value="keep_last">Giữ đối tượng xuất hiện sau (Xóa đối tượng xuất hiện trước)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="dup-options-bar">
+          <label class="dup-checkbox-label">
+            <input type="checkbox" id="dup-same-land">
+            <span>Chỉ coi là trùng khi cùng <strong>Mã loại đất</strong></span>
+          </label>
+          <label class="dup-checkbox-label">
+            <input type="checkbox" id="dup-ignore-z" checked>
+            <span>So sánh mặt phẳng <strong>X, Y</strong> (Bỏ qua độ cao Z)</span>
+          </label>
+          <label class="dup-checkbox-label">
+            <input type="checkbox" id="dup-clean-internal" checked>
+            <span>Tự động dọn <strong>đỉnh trùng liên tiếp (A→A) &amp; gai gập đè (A→B→A)</strong> khi lưu file</span>
+          </label>
+          <button type="button" id="dup-rescan-btn" class="dup-rescan-btn">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+              <polyline points="3 3 3 8 8 8"></polyline>
+              <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path>
+              <polyline points="16 16 21 16 21 21"></polyline>
+            </svg>
+            <span>Quét lại</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="dup-summary-bar">
+        <div id="dup-summary-stats" class="dup-summary-stats">Đang phân tích hình học…</div>
+        <div class="dup-quick-actions">
+          <button type="button" id="dup-select-all" class="dup-pill-btn">Chọn tất cả</button>
+          <button type="button" id="dup-select-none" class="dup-pill-btn">Bỏ chọn hết</button>
+          <button type="button" id="dup-select-exact" class="dup-pill-btn">Chỉ chọn trùng 100%</button>
+          <button type="button" id="dup-select-lines" class="dup-pill-btn">Chỉ chọn Đường</button>
+          <button type="button" id="dup-swap-all" class="dup-pill-btn dup-pill-swap" title="Đảo ngược đối tượng giữ lại và đối tượng xóa trong các cặp">⇄ Đảo giữ / xóa tất cả</button>
+        </div>
+      </div>
+
+      <div class="table-scroll dup-table-scroll">
+        <table class="dup-table">
+          <thead>
+            <tr>
+              <th class="dup-col-check">
+                <input type="checkbox" id="dup-check-all" title="Chọn hoặc bỏ chọn tất cả" checked>
+              </th>
+              <th>Nét bị trùng / đè (Tích chọn để XÓA)</th>
+              <th>Mức độ trùng / Lý do</th>
+              <th>Trùng / Đè lên bản gốc (Được giữ lại)</th>
+              <th class="dup-col-swap">Đổi giữ/xóa</th>
+            </tr>
+          </thead>
+          <tbody id="dup-table-body"></tbody>
+        </table>
+      </div>
+      <div id="dup-internal-note" class="dup-internal-note" hidden></div>
+
+      <footer class="modal-actions dup-modal-actions">
+        <button type="button" id="dup-apply-mark" class="danger-button">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"></path>
+          </svg>
+          <span id="dup-apply-mark-label">Đánh dấu XÓA các nét đã chọn</span>
+        </button>
+        <button type="button" id="dup-export-clean" class="save-button">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="7 10 12 15 17 10"></polyline>
+            <line x1="12" y1="15" x2="12" y2="3"></line>
+          </svg>
+          <span>Xóa &amp; Tải xuống KML sạch ngay…</span>
+        </button>
+        <button type="button" id="dup-unmark-all" class="btn-restore">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <polyline points="3 3 3 8 8 8"></polyline>
+          </svg>
+          <span>Bỏ đánh dấu xóa nét trùng</span>
+        </button>
+        <button type="button" id="dup-view-in-details">Xem trên bảng Chi tiết</button>
+        <button type="button" id="close-duplicate-bottom">Đóng</button>
+      </footer>
+    </div>
+  </dialog>
+
   <dialog id="notify-dialog" class="modal notify-modal">
     <div class="notify-shell">
       <header class="modal-header notify-header">
@@ -719,6 +885,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>

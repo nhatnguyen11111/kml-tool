@@ -58,7 +58,8 @@ const ICONS = {
   check: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>',
   undo: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><polyline points="3 3 3 8 8 8"></polyline></svg>',
   filter: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>',
-  compass: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><line x1="12" y1="2" x2="12" y2="6"></line><line x1="12" y1="18" x2="12" y2="22"></line><line x1="2" y1="12" x2="6" y2="12"></line><line x1="18" y1="12" x2="22" y2="12"></line></svg>'
+  compass: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><line x1="12" y1="2" x2="12" y2="6"></line><line x1="12" y1="18" x2="12" y2="22"></line><line x1="2" y1="12" x2="6" y2="12"></line><line x1="18" y1="12" x2="22" y2="12"></line></svg>',
+  duplicate: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>'
 };
 
 const state = {
@@ -71,7 +72,12 @@ const state = {
   groupControls: [],
   selectedDetail: new Set(),
   search: '',
-  xyzTouched: false
+  xyzTouched: false,
+  dupItems: [],
+  dupByTarget: new Map(),
+  dupByHost: new Map(),
+  dupInternalStats: { objectsWithIssues: 0, dupVertices: 0, foldBacks: 0 },
+  detailOnlyDuplicates: false
 };
 
 const $ = (selector, root = document) => root.querySelector(selector);
@@ -120,7 +126,23 @@ const els = {
   xyzSumZ: $('#xyz-sum-z'),
   xyzPreviewBody: $('#xyz-preview-body'),
   xyzPreviewNote: $('#xyz-preview-note'),
-  xyzExportLabel: $('#xyz-export-label')
+  xyzExportLabel: $('#xyz-export-label'),
+  dupToolbarBadge: $('#dup-toolbar-badge'),
+  detailFilterDup: $('#detail-filter-dup'),
+  detailDupCount: $('#detail-dup-count'),
+  duplicateDialog: $('#duplicate-dialog'),
+  dupMode: $('#dup-mode'),
+  dupScope: $('#dup-scope'),
+  dupTolerance: $('#dup-tolerance'),
+  dupPriority: $('#dup-priority'),
+  dupSameLand: $('#dup-same-land'),
+  dupIgnoreZ: $('#dup-ignore-z'),
+  dupCleanInternal: $('#dup-clean-internal'),
+  dupSummaryStats: $('#dup-summary-stats'),
+  dupCheckAll: $('#dup-check-all'),
+  dupTableBody: $('#dup-table-body'),
+  dupInternalNote: $('#dup-internal-note'),
+  dupApplyMarkLabel: $('#dup-apply-mark-label')
 };
 
 function keyFor(type, color, landType) {
@@ -460,7 +482,11 @@ function updateStats() {
   if (xyzCfg.enabled && xyzCfg.hasOffset) {
     chips.push(`<span class="stat-chip stat-xyz">${ICONS.compass}<span>XYZ: <strong>X${formatSignedNumber(xyzCfg.dx)}, Y${formatSignedNumber(xyzCfg.dy)}, Z${formatSignedNumber(xyzCfg.dz)}</strong> (${xyzCfg.unit})</span></span>`);
   }
+  if (state.dupItems.length > 0) {
+    chips.push(`<span class="stat-chip stat-xyz" title="Số nét trùng hoặc đè lên nhau phát hiện được">${ICONS.duplicate}<span>Nét trùng/đè: <strong>${state.dupItems.length.toLocaleString('en-US')}</strong></span></span>`);
+  }
   els.stats.innerHTML = chips.join('');
+  updateDuplicateBadges();
   updateXyzView(ruleMap);
 }
 
@@ -675,6 +701,9 @@ function renderDetails() {
   let count = 0;
   for (let index = 0; index < state.placemarks.length; index += 1) {
     const pm = state.placemarks[index];
+    const dupTarget = state.dupByTarget.get(index);
+    const dupHostTargets = state.dupByHost.get(index);
+    if (state.detailOnlyDuplicates && !dupTarget && !dupHostTargets) continue;
     const deleted = isPlacemarkDeleted(pm, ruleMap);
     const statusText = deleted ? 'Sẽ xóa' : 'Giữ lại';
     if (!rowMatchesSearch(pm, query, statusText)) continue;
@@ -688,7 +717,22 @@ function renderDetails() {
     cIdx.textContent = String(index + 1);
 
     const cName = document.createElement('td');
-    cName.textContent = pm.name;
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = pm.name;
+    cName.appendChild(nameSpan);
+    if (dupTarget) {
+      const tag = document.createElement('span');
+      tag.className = 'dup-detail-tag';
+      tag.textContent = `${dupTarget.shortBadge} (#${dupTarget.hostIndex + 1})`;
+      tag.title = `${dupTarget.matchLabel} so với đối tượng #${dupTarget.hostIndex + 1} (${state.placemarks[dupTarget.hostIndex]?.name || ''})`;
+      cName.appendChild(tag);
+    } else if (dupHostTargets && dupHostTargets.length) {
+      const tag = document.createElement('span');
+      tag.className = 'dup-detail-tag is-host';
+      tag.textContent = `Gốc (${dupHostTargets.length} nét trùng)`;
+      tag.title = `Bản gốc giữ lại của: ${dupHostTargets.map(i => `#${i + 1}`).join(', ')}`;
+      cName.appendChild(tag);
+    }
     cName.title = pm.name;
 
     const cGeom = document.createElement('td');
@@ -720,7 +764,9 @@ function renderDetails() {
     els.detailBody.appendChild(row);
     count += 1;
   }
-  els.detailLimit.textContent = `Đang hiển thị đầy đủ ${count.toLocaleString('en-US')} / ${state.placemarks.length.toLocaleString('en-US')} đối tượng trong tệp.`;
+  els.detailLimit.textContent = state.detailOnlyDuplicates
+    ? `Đang lọc hiển thị ${count.toLocaleString('en-US')} đối tượng liên quan đến nét trùng / đè nhau (trên tổng ${state.placemarks.length.toLocaleString('en-US')} đối tượng).`
+    : `Đang hiển thị đầy đủ ${count.toLocaleString('en-US')} / ${state.placemarks.length.toLocaleString('en-US')} đối tượng trong tệp.`;
 }
 
 function parseStrictFloat(value) {
@@ -1283,6 +1329,1021 @@ function closeFilter() {
   else els.filterDialog.removeAttribute('open');
 }
 
+/* =====================================================================
+   PHÁT HIỆN & LỌC XÓA NÉT TRÙNG / ĐÈ LÊN NHAU (DUPLICATE & OVERLAP ENGINE)
+   ===================================================================== */
+
+function getDuplicateOptions() {
+  const mode = els.dupMode ? els.dupMode.value : 'all_overlap';
+  const scope = els.dupScope ? els.dupScope.value : 'same_type';
+  const tolRaw = els.dupTolerance ? Number(els.dupTolerance.value) : 0.01;
+  const toleranceMeters = Number.isFinite(tolRaw) && tolRaw >= 0 ? tolRaw : 0.01;
+  const priority = els.dupPriority ? els.dupPriority.value : 'keep_first';
+  const sameLandTypeOnly = Boolean(els.dupSameLand?.checked);
+  const ignoreZ = els.dupIgnoreZ ? Boolean(els.dupIgnoreZ.checked) : true;
+  const cleanInternal = els.dupCleanInternal ? Boolean(els.dupCleanInternal.checked) : true;
+  return { mode, scope, toleranceMeters, priority, sameLandTypeOnly, ignoreZ, cleanInternal };
+}
+
+function metricDistance(a, b, ignoreZ = true) {
+  const dx = a.mx - b.mx;
+  const dy = a.my - b.my;
+  if (ignoreZ) return Math.hypot(dx, dy);
+  const dz = a.mz - b.mz;
+  return Math.hypot(dx, dy, dz);
+}
+
+function findReferenceOrigin(placemarks) {
+  for (const pm of placemarks) {
+    if (!pm.rawCoords) continue;
+    const first = pm.rawCoords.trim().split(/\s+/)[0];
+    if (!first) continue;
+    const parts = first.split(',');
+    if (parts.length < 2) continue;
+    const lon = parseStrictFloat(parts[0]);
+    const lat = parseStrictFloat(parts[1]);
+    if (Number.isFinite(lon) && Number.isFinite(lat)) {
+      return { lon0: lon, lat0: lat };
+    }
+  }
+  return { lon0: 105.0, lat0: 16.0 };
+}
+
+function buildGeometryRecords(options) {
+  const { lon0, lat0 } = findReferenceOrigin(state.placemarks);
+  const R = 6378137.0;
+  const cosLat0 = Math.max(0.01, Math.cos((lat0 * Math.PI) / 180));
+  const degToMeterX = (Math.PI / 180) * R * cosLat0;
+  const degToMeterY = (Math.PI / 180) * R;
+  const eps = Math.max(options.toleranceMeters, 1e-4);
+
+  const records = [];
+  let objectsWithIssues = 0;
+  let totalDupVertices = 0;
+  let totalFoldBacks = 0;
+
+  for (let index = 0; index < state.placemarks.length; index += 1) {
+    const pm = state.placemarks[index];
+    const tokens = pm.rawCoords ? pm.rawCoords.trim().split(/\s+/).filter(Boolean) : [];
+    const rawPts = [];
+    for (const token of tokens) {
+      const parts = token.split(',');
+      if (parts.length < 2) continue;
+      const lon = parseStrictFloat(parts[0]);
+      const lat = parseStrictFloat(parts[1]);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      const z = parts.length >= 3 ? parseStrictFloat(parts[2]) : 0;
+      rawPts.push({
+        lon,
+        lat,
+        z: Number.isFinite(z) ? z : 0,
+        mx: (lon - lon0) * degToMeterX,
+        my: (lat - lat0) * degToMeterY,
+        mz: Number.isFinite(z) ? z : 0,
+        token
+      });
+    }
+
+    const dedupPts = [];
+    let dupVertices = 0;
+    for (const pt of rawPts) {
+      if (!dedupPts.length || metricDistance(pt, dedupPts[dedupPts.length - 1], options.ignoreZ) > eps) {
+        dedupPts.push(pt);
+      } else {
+        dupVertices += 1;
+      }
+    }
+
+    const pts = [];
+    let foldBacks = 0;
+    for (const pt of dedupPts) {
+      pts.push(pt);
+      while (pts.length >= 3 && metricDistance(pts[pts.length - 1], pts[pts.length - 3], options.ignoreZ) <= eps) {
+        // Bắt gai gập quay đầu A -> B -> A
+        pts.splice(pts.length - 2, 2);
+        foldBacks += 1;
+      }
+    }
+
+    if (dupVertices > 0 || foldBacks > 0) {
+      objectsWithIssues += 1;
+      totalDupVertices += dupVertices;
+      totalFoldBacks += foldBacks;
+    }
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const pt of pts) {
+      if (pt.mx < minX) minX = pt.mx;
+      if (pt.my < minY) minY = pt.my;
+      if (pt.mx > maxX) maxX = pt.mx;
+      if (pt.my > maxY) maxY = pt.my;
+    }
+
+    const hasClosingDuplicate = pts.length >= 3 && metricDistance(pts[0], pts[pts.length - 1], options.ignoreZ) <= eps;
+    const isClosed = pm.origType === 'Polygon' || (pts.length >= 4 && hasClosingDuplicate);
+    const ringPts = isClosed
+      ? (hasClosingDuplicate ? pts.slice(0, -1) : pts.slice())
+      : [];
+
+    const segments = [];
+    let totalLen = 0;
+    if (pts.length >= 2) {
+      const segSource = (pm.origType === 'Polygon' && !hasClosingDuplicate && pts.length >= 3)
+        ? [...pts, pts[0]]
+        : pts;
+      for (let i = 0; i < segSource.length - 1; i += 1) {
+        const a = segSource[i];
+        const b = segSource[i + 1];
+        const len = Math.hypot(b.mx - a.mx, b.my - a.my);
+        if (len <= eps) continue;
+        segments.push({
+          a,
+          b,
+          len,
+          ux: (b.mx - a.mx) / len,
+          uy: (b.my - a.my) / len,
+          minX: Math.min(a.mx, b.mx),
+          minY: Math.min(a.my, b.my),
+          maxX: Math.max(a.mx, b.mx),
+          maxY: Math.max(a.my, b.my)
+        });
+        totalLen += len;
+      }
+    }
+
+    records.push({
+      index,
+      pm,
+      pts,
+      ringPts,
+      isClosed,
+      segments,
+      totalLen,
+      minX,
+      minY,
+      maxX,
+      maxY,
+      dupVertices,
+      foldBacks
+    });
+  }
+
+  state.dupInternalStats = {
+    objectsWithIssues,
+    dupVertices: totalDupVertices,
+    foldBacks: totalFoldBacks
+  };
+
+  return { records, eps };
+}
+
+function cleanCoordinatesText(rawText, origType, tolMeters = 0.001, ignoreZ = true) {
+  const trimmed = String(rawText || '').trim();
+  if (!trimmed) return { text: '', removedCount: 0 };
+  const tokens = trimmed.split(/\s+/).filter(Boolean);
+  if (tokens.length <= 2) return { text: trimmed, removedCount: 0 };
+
+  const R = 6378137.0;
+  let lon0 = null;
+  let lat0 = null;
+  let degToMeterX = 111319.49;
+  let degToMeterY = 111319.49;
+  const eps = Math.max(tolMeters, 1e-4);
+
+  const parsed = [];
+  for (const token of tokens) {
+    const parts = token.split(',');
+    const lon = parts.length >= 2 ? parseStrictFloat(parts[0]) : NaN;
+    const lat = parts.length >= 2 ? parseStrictFloat(parts[1]) : NaN;
+    const z = parts.length >= 3 ? parseStrictFloat(parts[2]) : 0;
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
+      return { text: trimmed, removedCount: 0 };
+    }
+    if (lon0 === null) {
+      lon0 = lon;
+      lat0 = lat;
+      const cosLat0 = Math.max(0.01, Math.cos((lat0 * Math.PI) / 180));
+      degToMeterX = (Math.PI / 180) * R * cosLat0;
+      degToMeterY = (Math.PI / 180) * R;
+    }
+    parsed.push({
+      token,
+      mx: (lon - lon0) * degToMeterX,
+      my: (lat - lat0) * degToMeterY,
+      mz: Number.isFinite(z) ? z : 0
+    });
+  }
+
+  const dedup = [];
+  for (const pt of parsed) {
+    if (!dedup.length || metricDistance(pt, dedup[dedup.length - 1], ignoreZ) > eps) {
+      dedup.push(pt);
+    }
+  }
+
+  const minRequired = origType === 'Polygon' ? 4 : 2;
+  const cleaned = [];
+  for (const pt of dedup) {
+    cleaned.push(pt);
+    while (
+      cleaned.length >= 3 &&
+      metricDistance(cleaned[cleaned.length - 1], cleaned[cleaned.length - 3], ignoreZ) <= eps
+    ) {
+      cleaned.splice(cleaned.length - 2, 2);
+    }
+  }
+
+  if (origType === 'Polygon' && cleaned.length >= 3) {
+    if (metricDistance(cleaned[0], cleaned[cleaned.length - 1], ignoreZ) > eps) {
+      cleaned.push(cleaned[0]);
+    } else {
+      cleaned[cleaned.length - 1] = cleaned[0];
+    }
+  }
+
+  if (cleaned.length < minRequired) {
+    return { text: trimmed, removedCount: 0 };
+  }
+  const removedCount = Math.max(0, parsed.length - cleaned.length);
+  return {
+    text: cleaned.map(p => p.token).join(' '),
+    removedCount
+  };
+}
+
+function checkExactVertexMatch(gA, gB, eps, ignoreZ) {
+  if (!gA.pts.length || !gB.pts.length) return null;
+  if (gA.segments.length === 0 && gB.segments.length === 0) {
+    if (metricDistance(gA.pts[0], gB.pts[0], ignoreZ) <= eps) {
+      return { dir: 'same' };
+    }
+    return null;
+  }
+
+  if (Math.abs(gA.totalLen - gB.totalLen) > eps * Math.max(4, gA.segments.length + 1)) {
+    return null;
+  }
+
+  // Hai đường hở có cùng số đỉnh
+  if (!gA.isClosed && !gB.isClosed && gA.pts.length === gB.pts.length) {
+    const n = gA.pts.length;
+    let forward = true;
+    for (let k = 0; k < n; k += 1) {
+      if (metricDistance(gA.pts[k], gB.pts[k], ignoreZ) > eps) {
+        forward = false;
+        break;
+      }
+    }
+    if (forward) return { dir: 'same' };
+
+    let reverse = true;
+    for (let k = 0; k < n; k += 1) {
+      if (metricDistance(gA.pts[k], gB.pts[n - 1 - k], ignoreZ) > eps) {
+        reverse = false;
+        break;
+      }
+    }
+    if (reverse) return { dir: 'reverse' };
+  }
+
+  // Hai vòng khép kín có cùng số đỉnh vòng
+  if (gA.isClosed && gB.isClosed && gA.ringPts.length >= 3 && gA.ringPts.length === gB.ringPts.length) {
+    const m = gA.ringPts.length;
+    for (let s = 0; s < m; s += 1) {
+      if (metricDistance(gA.ringPts[0], gB.ringPts[s], ignoreZ) > eps) continue;
+      let fwd = true;
+      for (let k = 1; k < m; k += 1) {
+        if (metricDistance(gA.ringPts[k], gB.ringPts[(s + k) % m], ignoreZ) > eps) {
+          fwd = false;
+          break;
+        }
+      }
+      if (fwd) return { dir: s === 0 ? 'same' : 'cyclic' };
+
+      let rev = true;
+      for (let k = 1; k < m; k += 1) {
+        if (metricDistance(gA.ringPts[k], gB.ringPts[(s - k + m) % m], ignoreZ) > eps) {
+          rev = false;
+          break;
+        }
+      }
+      if (rev) return { dir: 'reverse' };
+    }
+  }
+
+  return null;
+}
+
+function computeSegmentCoverage(targetRec, hostRec, eps, ignoreZ) {
+  if (!targetRec.segments.length || !hostRec.segments.length || targetRec.totalLen <= eps) {
+    return { lengthRatio: 0, segRatio: 0, sharedSegments: 0, totalSegments: targetRec.segments.length, allCovered: false };
+  }
+
+  let totalCoveredLen = 0;
+  let sharedSegments = 0;
+
+  for (const s of targetRec.segments) {
+    const L = s.len;
+    const intervals = [];
+
+    for (const e of hostRec.segments) {
+      if (
+        e.maxX < s.minX - eps ||
+        e.minX > s.maxX + eps ||
+        e.maxY < s.minY - eps ||
+        e.minY > s.maxY + eps
+      ) {
+        continue;
+      }
+
+      // Kiểm tra góc song song giữa 2 đoạn thẳng (tránh bắt nhầm 2 đường cắt nhau chữ X)
+      const sinTheta = Math.abs(s.ux * e.uy - s.uy * e.ux);
+      const minSegLen = Math.min(L, e.len);
+      if (sinTheta * minSegLen > Math.max(eps * 2.2, 0.035 * minSegLen)) {
+        continue;
+      }
+
+      const dCx = e.a.mx - s.a.mx;
+      const dCy = e.a.my - s.a.my;
+      const dDx = e.b.mx - s.a.mx;
+      const dDy = e.b.my - s.a.my;
+
+      const tC = dCx * s.ux + dCy * s.uy;
+      const tD = dDx * s.ux + dDy * s.uy;
+      const pC = -dCx * s.uy + dCy * s.ux;
+      const pD = -dDx * s.uy + dDy * s.ux;
+
+      const tMin = Math.min(tC, tD);
+      const tMax = Math.max(tC, tD);
+      const u0 = Math.max(0, tMin);
+      const u1 = Math.min(L, tMax);
+      const overlapSpan = u1 - u0;
+
+      if (overlapSpan <= Math.min(eps * 1.5, L * 0.25)) continue;
+
+      const dt = tD - tC;
+      if (Math.abs(dt) <= 1e-9) continue;
+
+      const a0 = Math.max(0, Math.min(1, (u0 - tC) / dt));
+      const a1 = Math.max(0, Math.min(1, (u1 - tC) / dt));
+      const perp0 = Math.abs(pC + a0 * (pD - pC));
+      const perp1 = Math.abs(pC + a1 * (pD - pC));
+      if (perp0 > eps || perp1 > eps) continue;
+
+      if (!ignoreZ) {
+        const sRatio0 = u0 / L;
+        const sRatio1 = u1 / L;
+        const zs0 = s.a.mz + sRatio0 * (s.b.mz - s.a.mz);
+        const zs1 = s.a.mz + sRatio1 * (s.b.mz - s.a.mz);
+        const ze0 = e.a.mz + a0 * (e.b.mz - e.a.mz);
+        const ze1 = e.a.mz + a1 * (e.b.mz - e.a.mz);
+        if (Math.abs(zs0 - ze0) > eps || Math.abs(zs1 - ze1) > eps) continue;
+      }
+
+      intervals.push([u0, u1]);
+    }
+
+    if (!intervals.length) continue;
+
+    intervals.sort((x, y) => x[0] - y[0]);
+    let mergedLen = 0;
+    let curStart = intervals[0][0];
+    let curEnd = intervals[0][1];
+    for (let k = 1; k < intervals.length; k += 1) {
+      const [nextStart, nextEnd] = intervals[k];
+      if (nextStart <= curEnd + eps) {
+        if (nextEnd > curEnd) curEnd = nextEnd;
+      } else {
+        mergedLen += curEnd - curStart;
+        curStart = nextStart;
+        curEnd = nextEnd;
+      }
+    }
+    mergedLen += curEnd - curStart;
+    const clampedLen = Math.min(L, mergedLen);
+    totalCoveredLen += clampedLen;
+
+    if (clampedLen >= Math.max(L - eps * 1.5, L * 0.85)) {
+      sharedSegments += 1;
+    }
+  }
+
+  const lengthRatio = Math.min(1, totalCoveredLen / targetRec.totalLen);
+  const totalSegments = targetRec.segments.length;
+  const segRatio = totalSegments > 0 ? sharedSegments / totalSegments : 0;
+  const allCovered = sharedSegments === totalSegments && lengthRatio >= 0.96;
+
+  return {
+    lengthRatio,
+    segRatio,
+    sharedSegments,
+    totalSegments,
+    allCovered
+  };
+}
+
+function chooseHostAndTarget(recA, recB, covAonB, covBonA, options, eps) {
+  if (options.scope === 'line_on_polygon') {
+    if (recA.pm.origType === 'LineString' && recB.pm.origType === 'Polygon') {
+      return { target: recA, host: recB, cov: covAonB };
+    }
+    if (recB.pm.origType === 'LineString' && recA.pm.origType === 'Polygon') {
+      return { target: recB, host: recA, cov: covBonA };
+    }
+    return null;
+  }
+
+  // Nếu một nét nằm đè hoàn toàn lên nét dài hơn thì luôn giữ nét dài hơn
+  if (covAonB.allCovered && !covBonA.allCovered) {
+    return { target: recA, host: recB, cov: covAonB };
+  }
+  if (covBonA.allCovered && !covAonB.allCovered) {
+    return { target: recB, host: recA, cov: covBonA };
+  }
+
+  // Nếu cả hai trùng 100% hoặc đều trùng một phần
+  if (options.priority === 'keep_longest') {
+    if (recA.pm.origType !== recB.pm.origType) {
+      if (recA.pm.origType === 'Polygon') return { target: recB, host: recA, cov: covBonA };
+      if (recB.pm.origType === 'Polygon') return { target: recA, host: recB, cov: covAonB };
+    }
+    if (Math.abs(recA.totalLen - recB.totalLen) > eps * 2) {
+      return recA.totalLen >= recB.totalLen
+        ? { target: recB, host: recA, cov: covBonA }
+        : { target: recA, host: recB, cov: covAonB };
+    }
+    if (recA.pts.length !== recB.pts.length) {
+      return recA.pts.length >= recB.pts.length
+        ? { target: recB, host: recA, cov: covBonA }
+        : { target: recA, host: recB, cov: covAonB };
+    }
+  }
+
+  if (options.priority === 'keep_last') {
+    return recA.index > recB.index
+      ? { target: recB, host: recA, cov: covBonA }
+      : { target: recA, host: recB, cov: covAonB };
+  }
+
+  // Mặc định keep_first: nếu một nét có tỷ lệ bị đè cao hơn hẳn thì nét bị đè nhiều hơn là target
+  if (Math.abs(covAonB.lengthRatio - covBonA.lengthRatio) > 0.15) {
+    return covAonB.lengthRatio > covBonA.lengthRatio
+      ? { target: recA, host: recB, cov: covAonB }
+      : { target: recB, host: recA, cov: covBonA };
+  }
+
+  return recA.index < recB.index
+    ? { target: recB, host: recA, cov: covBonA }
+    : { target: recA, host: recB, cov: covAonB };
+}
+
+function scanDuplicateGeometries(customOptions = null) {
+  if (!state.placemarks.length) {
+    state.dupItems = [];
+    state.dupByTarget.clear();
+    state.dupByHost.clear();
+    updateDuplicateBadges();
+    return [];
+  }
+
+  const options = customOptions || getDuplicateOptions();
+  const { records, eps } = buildGeometryRecords(options);
+
+  // Sắp xếp theo minX để quét nhanh Bounding Box (Sweep-and-Prune)
+  const validRecords = records.filter(r => r.pts.length > 0 && Number.isFinite(r.minX));
+  validRecords.sort((a, b) => a.minX - b.minX);
+
+  const candidateByTarget = new Map();
+
+  for (let i = 0; i < validRecords.length; i += 1) {
+    const recA = validRecords[i];
+    for (let j = i + 1; j < validRecords.length; j += 1) {
+      const recB = validRecords[j];
+      if (recB.minX > recA.maxX + eps) break;
+      if (recB.maxY < recA.minY - eps || recB.minY > recA.maxY + eps) continue;
+
+      if (options.sameLandTypeOnly && recA.pm.landType !== recB.pm.landType) continue;
+      if (options.scope === 'same_type' && recA.pm.origType !== recB.pm.origType) continue;
+      if (options.scope === 'line_on_polygon') {
+        const validPair =
+          (recA.pm.origType === 'LineString' && recB.pm.origType === 'Polygon') ||
+          (recB.pm.origType === 'LineString' && recA.pm.origType === 'Polygon');
+        if (!validPair) continue;
+      }
+
+      // 1. Kiểm tra trùng khít 100% toàn bộ đỉnh
+      const bboxExact =
+        Math.abs(recA.minX - recB.minX) <= eps &&
+        Math.abs(recA.minY - recB.minY) <= eps &&
+        Math.abs(recA.maxX - recB.maxX) <= eps &&
+        Math.abs(recA.maxY - recB.maxY) <= eps;
+
+      let exactInfo = null;
+      if (bboxExact) {
+        exactInfo = checkExactVertexMatch(recA, recB, eps, options.ignoreZ);
+      }
+
+      if (exactInfo) {
+        const totalSegs = Math.max(1, recA.segments.length);
+        const covFull = {
+          lengthRatio: 1,
+          segRatio: 1,
+          sharedSegments: totalSegs,
+          totalSegments: totalSegs,
+          allCovered: true
+        };
+        const chosen = chooseHostAndTarget(recA, recB, covFull, covFull, options, eps);
+        if (!chosen) continue;
+
+        const isCross = chosen.target.pm.origType !== chosen.host.pm.origType;
+        const matchCategory = isCross ? 'cross' : 'exact';
+        const matchLabel = isCross
+          ? 'Đường trùng khít biên Vùng (100%)'
+          : exactInfo.dir === 'reverse'
+            ? 'Trùng khít 100% (Ngược chiều)'
+            : exactInfo.dir === 'cyclic'
+              ? 'Trùng khít 100% (Lệch đỉnh đầu)'
+              : 'Trùng khít 100%';
+        const shortBadge = isCross ? 'Đè biên Vùng' : 'Trùng 100%';
+
+        const prev = candidateByTarget.get(chosen.target.index);
+        const score = 1000;
+        if (!prev || score > prev.score || (score === prev.score && chosen.host.index < prev.hostIndex)) {
+          candidateByTarget.set(chosen.target.index, {
+            targetIndex: chosen.target.index,
+            hostIndex: chosen.host.index,
+            matchType: `exact_${exactInfo.dir}`,
+            matchCategory,
+            matchLabel,
+            shortBadge,
+            subText: `${chosen.target.pts.length} đỉnh khớp hoàn toàn (sai số ≤ ${options.toleranceMeters}m)`,
+            overlapRatio: 1,
+            sharedSegments: totalSegs,
+            totalSegments: totalSegs,
+            score
+          });
+        }
+        continue;
+      }
+
+      if (options.mode === 'exact') continue;
+      if (!recA.segments.length || !recB.segments.length) continue;
+
+      // Trong chế độ all_overlap, ít nhất 1 hình phải nằm gọn trong BBox của hình kia
+      if (options.mode === 'all_overlap') {
+        const aInB =
+          recA.minX >= recB.minX - eps &&
+          recA.minY >= recB.minY - eps &&
+          recA.maxX <= recB.maxX + eps &&
+          recA.maxY <= recB.maxY + eps &&
+          recA.totalLen <= recB.totalLen + eps * Math.max(2, recA.segments.length);
+        const bInA =
+          recB.minX >= recA.minX - eps &&
+          recB.minY >= recA.minY - eps &&
+          recB.maxX <= recA.maxX + eps &&
+          recB.maxY <= recA.maxY + eps &&
+          recB.totalLen <= recA.totalLen + eps * Math.max(2, recB.segments.length);
+        if (!aInB && !bInA) continue;
+      }
+
+      const covAonB = computeSegmentCoverage(recA, recB, eps, options.ignoreZ);
+      const covBonA = computeSegmentCoverage(recB, recA, eps, options.ignoreZ);
+
+      if (covAonB.sharedSegments === 0 && covBonA.sharedSegments === 0) continue;
+
+      const chosen = chooseHostAndTarget(recA, recB, covAonB, covBonA, options, eps);
+      if (!chosen) continue;
+
+      const { target, host, cov } = chosen;
+      if (options.mode === 'all_overlap' && !cov.allCovered) continue;
+      if (options.mode === 'partial_50' && cov.lengthRatio < 0.5 && cov.segRatio < 0.5) continue;
+      if (options.mode === 'any_segment' && cov.sharedSegments < 1) continue;
+
+      // Không đánh dấu xóa nhầm 2 Vùng (Polygon) liền kề chỉ chung 1-2 cạnh ranh giới trừ khi trùng >= 95%
+      if (
+        target.pm.origType === 'Polygon' &&
+        host.pm.origType === 'Polygon' &&
+        !cov.allCovered &&
+        cov.lengthRatio < 0.95
+      ) {
+        continue;
+      }
+
+      const pct = Math.round(cov.lengthRatio * 100);
+      const isCross = target.pm.origType !== host.pm.origType;
+      let matchCategory = 'contained';
+      let matchLabel = `Nét đè hoàn toàn (100%)`;
+      let shortBadge = 'Đè 100%';
+
+      if (isCross) {
+        matchCategory = 'cross';
+        matchLabel = cov.allCovered
+          ? `Đường đè hoàn toàn lên cạnh Vùng (100%)`
+          : `Đường đè cạnh Vùng (${cov.sharedSegments}/${cov.totalSegments} đoạn · ${pct}%)`;
+        shortBadge = cov.allCovered ? 'Đè cạnh Vùng' : `Đè ${pct}%`;
+      } else if (cov.allCovered && Math.abs(target.totalLen - host.totalLen) <= eps * 3) {
+        matchCategory = 'exact';
+        matchLabel = 'Trùng khít hình học (100%)';
+        shortBadge = 'Trùng 100%';
+      } else if (cov.allCovered) {
+        matchCategory = 'contained';
+        matchLabel = `Nét ngắn đè 100% lên nét dài`;
+        shortBadge = 'Đè 100%';
+      } else {
+        matchCategory = 'partial';
+        matchLabel = `Đè một phần (${cov.sharedSegments}/${cov.totalSegments} đoạn · ${pct}%)`;
+        shortBadge = `Đè ${pct}%`;
+      }
+
+      const score = Math.round(cov.lengthRatio * 500) + cov.sharedSegments;
+      const prev = candidateByTarget.get(target.index);
+      if (!prev || score > prev.score || (score === prev.score && host.index < prev.hostIndex)) {
+        candidateByTarget.set(target.index, {
+          targetIndex: target.index,
+          hostIndex: host.index,
+          matchType: cov.allCovered ? 'contained_100' : 'partial_overlap',
+          matchCategory,
+          matchLabel,
+          shortBadge,
+          subText: `Trùng ${cov.sharedSegments}/${cov.totalSegments} đoạn thẳng (${pct}% chiều dài nét)`,
+          overlapRatio: cov.lengthRatio,
+          sharedSegments: cov.sharedSegments,
+          totalSegments: cov.totalSegments,
+          score
+        });
+      }
+    }
+  }
+
+  // Khử chuỗi bắc cầu (nếu A đè B và B đè C thì trỏ A trực tiếp về gốc C để C luôn được giữ lại)
+  const items = Array.from(candidateByTarget.values());
+  for (const item of items) {
+    const visited = new Set([item.targetIndex]);
+    let currHost = item.hostIndex;
+    while (candidateByTarget.has(currHost)) {
+      const nextHost = candidateByTarget.get(currHost).hostIndex;
+      if (visited.has(nextHost)) {
+        // Phá vòng lặp nếu có
+        candidateByTarget.delete(currHost);
+        break;
+      }
+      visited.add(currHost);
+      currHost = nextHost;
+    }
+    item.hostIndex = currHost;
+  }
+
+  const finalItems = Array.from(candidateByTarget.values())
+    .filter(item => item.targetIndex !== item.hostIndex)
+    .sort((a, b) => a.targetIndex - b.targetIndex)
+    .map((item, idx) => ({
+      ...item,
+      id: idx + 1,
+      selected: true
+    }));
+
+  state.dupItems = finalItems;
+  rebuildDuplicateMaps();
+  updateDuplicateBadges();
+  return finalItems;
+}
+
+function rebuildDuplicateMaps() {
+  state.dupByTarget.clear();
+  state.dupByHost.clear();
+  for (const item of state.dupItems) {
+    state.dupByTarget.set(item.targetIndex, item);
+    const list = state.dupByHost.get(item.hostIndex) || [];
+    list.push(item.targetIndex);
+    state.dupByHost.set(item.hostIndex, list);
+  }
+}
+
+function updateDuplicateBadges() {
+  const count = state.dupItems.length;
+  if (els.dupToolbarBadge) {
+    els.dupToolbarBadge.hidden = !state.document;
+    els.dupToolbarBadge.textContent = count.toLocaleString('en-US');
+    els.dupToolbarBadge.classList.toggle('is-zero', count === 0);
+  }
+  if (els.detailDupCount) {
+    els.detailDupCount.hidden = !state.document;
+    els.detailDupCount.textContent = count.toLocaleString('en-US');
+  }
+  if (els.detailFilterDup) {
+    els.detailFilterDup.classList.toggle('is-active', state.detailOnlyDuplicates);
+  }
+}
+
+function createDupObjectCell(pmIndex, role) {
+  const pm = state.placemarks[pmIndex];
+  const wrap = document.createElement('div');
+  wrap.className = 'dup-obj-cell';
+  if (!pm) return wrap;
+
+  const top = document.createElement('div');
+  top.className = 'dup-obj-top';
+
+  const idxBadge = document.createElement('span');
+  idxBadge.className = `dup-obj-idx ${role === 'delete' ? 'is-delete' : 'is-keep'}`;
+  idxBadge.textContent = `#${pmIndex + 1}`;
+
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'dup-obj-name';
+  nameSpan.textContent = pm.name;
+  nameSpan.title = pm.name;
+
+  top.append(idxBadge, createGeometryBadge(pm.origType), nameSpan);
+
+  const meta = document.createElement('div');
+  meta.className = 'dup-obj-meta';
+  meta.innerHTML = `
+    <span class="code-badge">${pm.landType}</span>
+    <span class="inline-color"><span class="color-dot" style="background:${safeColor(pm.color)}"></span><code>${pm.color}</code></span>
+    <span>· <strong>${pm.coordsCount}</strong> đỉnh</span>
+  `;
+
+  wrap.append(top, meta);
+  return wrap;
+}
+
+function updateDuplicateSummaryUI() {
+  if (!els.dupSummaryStats) return;
+  const total = state.dupItems.length;
+  const selected = state.dupItems.filter(item => item.selected).length;
+  const uniqueHosts = new Set(state.dupItems.map(item => item.hostIndex)).size;
+
+  if (total === 0) {
+    els.dupSummaryStats.innerHTML = `
+      <span class="dup-stat-pill is-success">${ICONS.check}<span>Không phát hiện nét trùng / đè nhau theo điều kiện hiện tại</span></span>
+    `;
+  } else {
+    els.dupSummaryStats.innerHTML = `
+      <span class="dup-stat-pill is-danger">${ICONS.duplicate}<span>Phát hiện: <strong>${total.toLocaleString('en-US')}</strong> nét bị trùng / đè</span></span>
+      <span class="dup-stat-pill is-indigo"><span>Đang tích chọn XÓA: <strong>${selected.toLocaleString('en-US')}</strong> / ${total.toLocaleString('en-US')}</span></span>
+      <span class="dup-stat-pill is-success"><span>Giữ lại: <strong>${uniqueHosts.toLocaleString('en-US')}</strong> bản gốc</span></span>
+    `;
+  }
+
+  if (els.dupCheckAll) {
+    els.dupCheckAll.checked = total > 0 && selected === total;
+    els.dupCheckAll.indeterminate = selected > 0 && selected < total;
+    els.dupCheckAll.disabled = total === 0;
+  }
+
+  if (els.dupApplyMarkLabel) {
+    els.dupApplyMarkLabel.textContent = selected > 0
+      ? `Đánh dấu XÓA các nét đã chọn (${selected.toLocaleString('en-US')})`
+      : 'Đánh dấu XÓA các nét đã chọn';
+  }
+
+  if (els.dupInternalNote) {
+    const { objectsWithIssues, dupVertices, foldBacks } = state.dupInternalStats;
+    if (objectsWithIssues > 0) {
+      els.dupInternalNote.hidden = false;
+      els.dupInternalNote.innerHTML = `
+        <span>Phát hiện thêm <strong>${objectsWithIssues.toLocaleString('en-US')}</strong> đối tượng có <strong>${dupVertices.toLocaleString('en-US')}</strong> đỉnh trùng liên tiếp (A→A) và <strong>${foldBacks.toLocaleString('en-US')}</strong> đoạn gập đè quay đầu (A→B→A) bên trong cùng đối tượng.</span>
+        <span>${els.dupCleanInternal?.checked ? '✓ Sẽ tự động làm sạch khi Lưu file' : 'Tích mục "Tự động dọn đỉnh trùng" ở trên để làm sạch khi Lưu'}</span>
+      `;
+    } else {
+      els.dupInternalNote.hidden = true;
+    }
+  }
+}
+
+function renderDuplicateModal() {
+  if (!els.dupTableBody) return;
+  els.dupTableBody.replaceChildren();
+
+  if (!state.dupItems.length) {
+    const tr = document.createElement('tr');
+    const td = document.createElement('td');
+    td.colSpan = 5;
+    td.innerHTML = `
+      <div class="dup-empty-state">
+        <div class="dup-empty-icon">${ICONS.check}</div>
+        <strong>Không tìm thấy nét bị trùng hoặc đè lên nhau</strong>
+        <span>Bạn có thể thử đổi "Chế độ phát hiện" sang Trùng một phần (≥ 50%), chọn "Quét chéo mọi kiểu (Đường đè cạnh Vùng)" hoặc tăng Sai số khoảng cách.</span>
+      </div>
+    `;
+    tr.appendChild(td);
+    els.dupTableBody.appendChild(tr);
+    updateDuplicateSummaryUI();
+    return;
+  }
+
+  for (const item of state.dupItems) {
+    const tr = document.createElement('tr');
+    if (item.selected) tr.classList.add('is-checked');
+
+    const tdCheck = document.createElement('td');
+    tdCheck.className = 'dup-col-check';
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.className = 'danger-checkbox';
+    cb.checked = item.selected;
+    cb.title = 'Tích chọn để đánh dấu xóa nét trùng này';
+    cb.addEventListener('change', () => {
+      item.selected = cb.checked;
+      tr.classList.toggle('is-checked', item.selected);
+      updateDuplicateSummaryUI();
+    });
+    tdCheck.appendChild(cb);
+
+    const tdTarget = document.createElement('td');
+    tdTarget.appendChild(createDupObjectCell(item.targetIndex, 'delete'));
+
+    const tdReason = document.createElement('td');
+    const reasonWrap = document.createElement('div');
+    reasonWrap.className = 'dup-reason-cell';
+    const badge = document.createElement('span');
+    badge.className = `dup-reason-badge is-${item.matchCategory}`;
+    badge.textContent = item.matchLabel;
+    const sub = document.createElement('span');
+    sub.className = 'dup-reason-sub';
+    sub.textContent = item.subText;
+    reasonWrap.append(badge, sub);
+    tdReason.appendChild(reasonWrap);
+
+    const tdHost = document.createElement('td');
+    tdHost.appendChild(createDupObjectCell(item.hostIndex, 'keep'));
+
+    const tdSwap = document.createElement('td');
+    tdSwap.className = 'dup-col-swap';
+    const swapBtn = document.createElement('button');
+    swapBtn.type = 'button';
+    swapBtn.className = 'dup-swap-row-btn';
+    swapBtn.textContent = '⇄ Đổi';
+    swapBtn.title = `Đổi giữ lại #${item.targetIndex + 1} và chuyển #${item.hostIndex + 1} sang danh sách xóa`;
+    swapBtn.addEventListener('click', () => {
+      swapDuplicatePair(item);
+    });
+    tdSwap.appendChild(swapBtn);
+
+    tr.append(tdCheck, tdTarget, tdReason, tdHost, tdSwap);
+    els.dupTableBody.appendChild(tr);
+  }
+
+  updateDuplicateSummaryUI();
+}
+
+function swapDuplicatePair(item) {
+  const oldTarget = item.targetIndex;
+  const oldHost = item.hostIndex;
+  item.targetIndex = oldHost;
+  item.hostIndex = oldTarget;
+
+  // Nếu có các nét khác cùng đang lấy oldHost làm bản gốc thì chuyển sang bản gốc mới là oldTarget
+  for (const other of state.dupItems) {
+    if (other !== item && other.hostIndex === oldHost) {
+      other.hostIndex = oldTarget;
+    }
+  }
+  rebuildDuplicateMaps();
+  renderDuplicateModal();
+  renderDetails();
+}
+
+function swapAllDuplicatePairs() {
+  if (!state.dupItems.length) return;
+  const swappedHosts = new Set();
+  for (const item of state.dupItems) {
+    if (swappedHosts.has(item.hostIndex)) continue;
+    const oldTarget = item.targetIndex;
+    const oldHost = item.hostIndex;
+    item.targetIndex = oldHost;
+    item.hostIndex = oldTarget;
+    for (const other of state.dupItems) {
+      if (other !== item && other.hostIndex === oldHost) {
+        other.hostIndex = oldTarget;
+      }
+    }
+    swappedHosts.add(oldTarget);
+  }
+  rebuildDuplicateMaps();
+  renderDuplicateModal();
+  renderDetails();
+  showToast('Đã đảo chiều Giữ / Xóa', `Đã hoán đổi bản gốc giữ lại và bản xóa cho ${swappedHosts.size} nhóm trùng.`);
+}
+
+function syncGroupsAfterIndividualMark(touchedKeys) {
+  for (const control of state.groupControls) {
+    const key = keyFor(control.group.orig_type, control.group.color, control.group.land_type);
+    if (!touchedKeys.has(key)) continue;
+    const groupPms = state.placemarks.filter(pm => keyFor(pm.origType, pm.color, pm.landType) === key);
+    const allMarked = groupPms.length > 0 && groupPms.every(pm => pm.markedDelete);
+    if (allMarked) {
+      control.delete.checked = true;
+    } else {
+      control.delete.checked = false;
+      if (control.geometry.value === DELETE_GEOM_VALUE) {
+        control.geometry.value = control.group.orig_type;
+      }
+    }
+    syncGroupControl(control, false);
+  }
+}
+
+function materializeGroupDeletesIfNeeded() {
+  for (const control of state.groupControls) {
+    if (!control.delete.checked) continue;
+    const key = keyFor(control.group.orig_type, control.group.color, control.group.land_type);
+    for (const pm of state.placemarks) {
+      if (keyFor(pm.origType, pm.color, pm.landType) === key) {
+        pm.markedDelete = true;
+      }
+    }
+  }
+}
+
+function applyDuplicateMarks(closeAfter = true) {
+  if (!state.dupItems.length) {
+    notify('Hiện không có nét trùng / đè nhau nào trong danh sách để đánh dấu xóa.', 'Thông báo');
+    return 0;
+  }
+  const selectedItems = state.dupItems.filter(item => item.selected);
+  if (!selectedItems.length) {
+    notify('Vui lòng tích chọn ít nhất một nét bị trùng trong bảng để đánh dấu XÓA.', 'Chưa chọn nét cần xóa');
+    return 0;
+  }
+
+  materializeGroupDeletesIfNeeded();
+  const touchedKeys = new Set();
+
+  for (const item of state.dupItems) {
+    const targetPm = state.placemarks[item.targetIndex];
+    const hostPm = state.placemarks[item.hostIndex];
+    if (targetPm) {
+      targetPm.markedDelete = Boolean(item.selected);
+      touchedKeys.add(keyFor(targetPm.origType, targetPm.color, targetPm.landType));
+    }
+    if (hostPm && item.selected) {
+      hostPm.markedDelete = false;
+      touchedKeys.add(keyFor(hostPm.origType, hostPm.color, hostPm.landType));
+    }
+  }
+
+  syncGroupsAfterIndividualMark(touchedKeys);
+  renderDetails();
+  updateStats();
+
+  const count = selectedItems.length;
+  const hostCount = new Set(selectedItems.map(i => i.hostIndex)).size;
+  setCustomStatus(`Đã đánh dấu XÓA ${count.toLocaleString('en-US')} nét bị trùng / đè nhau (giữ lại ${hostCount.toLocaleString('en-US')} bản gốc).`);
+  showToast('Đã đánh dấu xóa nét trùng', `Sẽ xóa ${count.toLocaleString('en-US')} nét trùng · Giữ lại ${hostCount.toLocaleString('en-US')} nét gốc`);
+
+  if (closeAfter) {
+    closeDuplicateFilter();
+    notify(
+      `Đã đánh dấu XÓA các nét bị trùng / đè lên nhau thành công!\n\n` +
+      `• Số nét trùng đã đánh dấu XÓA: ${count.toLocaleString('en-US')} đối tượng\n` +
+      `• Số bản gốc được giữ lại: ${hostCount.toLocaleString('en-US')} đối tượng\n` +
+      `• Dọn đỉnh trùng nội bộ (A→A): ${els.dupCleanInternal?.checked ? 'Đang bật' : 'Tắt'}\n\n` +
+      `Bạn có thể kiểm tra lại trên bảng Chi tiết hoặc bấm "Lưu thành tệp KML mới…" / "Áp dụng & Ghi đè file KML" để xuất file.`,
+      'Đã lọc & đánh dấu XÓA nét trùng'
+    );
+  }
+  return count;
+}
+
+function unmarkAllDuplicates() {
+  if (!state.dupItems.length) return;
+  materializeGroupDeletesIfNeeded();
+  const touchedKeys = new Set();
+  for (const item of state.dupItems) {
+    const targetPm = state.placemarks[item.targetIndex];
+    if (targetPm) {
+      targetPm.markedDelete = false;
+      touchedKeys.add(keyFor(targetPm.origType, targetPm.color, targetPm.landType));
+    }
+  }
+  syncGroupsAfterIndividualMark(touchedKeys);
+  renderDetails();
+  updateStats();
+  setCustomStatus('Đã hủy đánh dấu xóa cho tất cả các nét trùng / đè nhau.');
+  showToast('Đã bỏ đánh dấu xóa', 'Các nét trùng đã được đặt lại trạng thái Giữ lại.');
+}
+
+function openDuplicateFilter() {
+  if (!state.document) return;
+  scanDuplicateGeometries();
+  renderDuplicateModal();
+  if (typeof els.duplicateDialog.showModal === 'function') {
+    if (!els.duplicateDialog.open) els.duplicateDialog.showModal();
+  } else {
+    els.duplicateDialog.setAttribute('open', '');
+  }
+}
+
+function closeDuplicateFilter() {
+  if (!els.duplicateDialog) return;
+  if (els.duplicateDialog.open) els.duplicateDialog.close();
+  else els.duplicateDialog.removeAttribute('open');
+}
+
 function openContextMenu(x, y, pm) {
   const menu = els.contextMenu;
   menu.replaceChildren();
@@ -1304,6 +2365,9 @@ function openContextMenu(x, y, pm) {
   add(ICONS.trash, `Xóa tất cả đối tượng loại đất '${pm.landType}'`, () => batchDeleteByLandType(pm.landType), true);
   add(ICONS.trash, `Xóa tất cả đối tượng kiểu '${pm.origType}'`, () => batchDeleteByGeometry(pm.origType), true);
   add(ICONS.trash, `Xóa tất cả đối tượng màu '${pm.color}'`, () => batchDeleteByColor(pm.color), true);
+  const hr2 = document.createElement('hr');
+  menu.appendChild(hr2);
+  add(ICONS.duplicate, `Lọc & xóa nét bị trùng / đè nhau (${state.dupItems.length})…`, () => openDuplicateFilter());
   menu.hidden = false;
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.min(x, window.innerWidth - rect.width - 6)}px`;
@@ -1477,10 +2541,23 @@ function saveKml(overwrite, options = {}) {
           continue;
         }
         const rule = ruleMap.get(keyFor(pmInfo.origType, pmInfo.color, pmInfo.landType));
-        if (!rule || rule.locked) continue;
-        updateExtendedData(element, rule.targetColor, rule.targetLt);
-        totalConverted += updateGeometry(pmInfo, element, rule.targetGeom);
-        updateStyle(element, rule.targetGeom, rule.targetColor);
+        let finalGeom = pmInfo.origType;
+        if (rule && !rule.locked) {
+          updateExtendedData(element, rule.targetColor, rule.targetLt);
+          totalConverted += updateGeometry(pmInfo, element, rule.targetGeom);
+          updateStyle(element, rule.targetGeom, rule.targetColor);
+          finalGeom = rule.targetGeom;
+        }
+        if (els.dupCleanInternal?.checked) {
+          const coordEl = descendant(element, 'coordinates');
+          if (coordEl && coordEl.textContent) {
+            const dupOpts = getDuplicateOptions();
+            const cleaned = cleanCoordinatesText(coordEl.textContent, finalGeom, dupOpts.toleranceMeters, dupOpts.ignoreZ);
+            if (cleaned.removedCount > 0) {
+              coordEl.textContent = cleaned.text;
+            }
+          }
+        }
       }
 
       let shiftedVertices = 0;
@@ -1536,12 +2613,19 @@ async function loadFile(file) {
     state.groups = parsed.groups;
     state.selectedDetail.clear();
     state.search = '';
+    state.detailOnlyDuplicates = false;
     els.fileName.textContent = file.name;
     els.workspace.hidden = false;
     els.dropZone.hidden = true;
     els.detailSearch.value = '';
+    scanDuplicateGeometries();
     refreshDataViews();
-    setStatus(`Đọc thành công ${state.placemarks.length.toLocaleString('en-US')} Placemarks (${state.groups.length} nhóm).`);
+    const dupCount = state.dupItems.length;
+    setStatus(
+      dupCount > 0
+        ? `Đọc thành công ${state.placemarks.length.toLocaleString('en-US')} Placemarks (${state.groups.length} nhóm) · Phát hiện ${dupCount.toLocaleString('en-US')} nét trùng/đè nhau.`
+        : `Đọc thành công ${state.placemarks.length.toLocaleString('en-US')} Placemarks (${state.groups.length} nhóm).`
+    );
     if (!state.placemarks.length) notify('Không tìm thấy đối tượng (Placemark) nào trong file KML.');
   } catch (error) {
     notify(error.message || String(error), 'Lỗi đọc KML');
@@ -1560,6 +2644,11 @@ function closeFile() {
   state.groups = [];
   state.groupControls = [];
   state.selectedDetail.clear();
+  state.dupItems = [];
+  state.dupByTarget.clear();
+  state.dupByHost.clear();
+  state.detailOnlyDuplicates = false;
+  updateDuplicateBadges();
   els.workspace.hidden = true;
   els.dropZone.hidden = false;
   els.fileInput.value = '';
@@ -1704,9 +2793,127 @@ function wireEvents() {
   $('#delete-all-polygons').addEventListener('click', () => batchDeleteByGeometry('Polygon'));
   $('#clear-delete').addEventListener('click', clearDelete);
   $('#open-filter').addEventListener('click', openFilter);
+  const openDupBtn = $('#open-duplicate-filter');
+  if (openDupBtn) openDupBtn.addEventListener('click', openDuplicateFilter);
+  if (els.detailFilterDup) {
+    els.detailFilterDup.addEventListener('click', () => {
+      state.detailOnlyDuplicates = !state.detailOnlyDuplicates;
+      updateDuplicateBadges();
+      renderDetails();
+    });
+  }
+  $$('#close-duplicate, #close-duplicate-bottom').forEach(btn => btn.addEventListener('click', closeDuplicateFilter));
+  if (els.duplicateDialog) {
+    els.duplicateDialog.addEventListener('click', event => {
+      if (event.target === els.duplicateDialog) closeDuplicateFilter();
+    });
+  }
+  [els.dupMode, els.dupScope, els.dupTolerance, els.dupPriority, els.dupSameLand, els.dupIgnoreZ].forEach(ctrl => {
+    if (!ctrl) return;
+    ctrl.addEventListener('change', () => {
+      scanDuplicateGeometries();
+      renderDuplicateModal();
+      renderDetails();
+      updateStats();
+    });
+  });
+  if (els.dupCleanInternal) {
+    els.dupCleanInternal.addEventListener('change', updateDuplicateSummaryUI);
+  }
+  const dupRescanBtn = $('#dup-rescan-btn');
+  if (dupRescanBtn) {
+    dupRescanBtn.addEventListener('click', () => {
+      scanDuplicateGeometries();
+      renderDuplicateModal();
+      renderDetails();
+      updateStats();
+      showToast('Đã quét lại hình học', `Phát hiện ${state.dupItems.length.toLocaleString('en-US')} nét trùng / đè nhau.`);
+    });
+  }
+  if (els.dupCheckAll) {
+    els.dupCheckAll.addEventListener('change', () => {
+      const checked = els.dupCheckAll.checked;
+      for (const item of state.dupItems) item.selected = checked;
+      renderDuplicateModal();
+    });
+  }
+  const dupSelectAllBtn = $('#dup-select-all');
+  if (dupSelectAllBtn) {
+    dupSelectAllBtn.addEventListener('click', () => {
+      for (const item of state.dupItems) item.selected = true;
+      renderDuplicateModal();
+    });
+  }
+  const dupSelectNoneBtn = $('#dup-select-none');
+  if (dupSelectNoneBtn) {
+    dupSelectNoneBtn.addEventListener('click', () => {
+      for (const item of state.dupItems) item.selected = false;
+      renderDuplicateModal();
+    });
+  }
+  const dupSelectExactBtn = $('#dup-select-exact');
+  if (dupSelectExactBtn) {
+    dupSelectExactBtn.addEventListener('click', () => {
+      for (const item of state.dupItems) {
+        item.selected = item.matchCategory === 'exact';
+      }
+      renderDuplicateModal();
+    });
+  }
+  const dupSelectLinesBtn = $('#dup-select-lines');
+  if (dupSelectLinesBtn) {
+    dupSelectLinesBtn.addEventListener('click', () => {
+      for (const item of state.dupItems) {
+        const pm = state.placemarks[item.targetIndex];
+        item.selected = pm?.origType === 'LineString';
+      }
+      renderDuplicateModal();
+    });
+  }
+  const dupSwapAllBtn = $('#dup-swap-all');
+  if (dupSwapAllBtn) {
+    dupSwapAllBtn.addEventListener('click', swapAllDuplicatePairs);
+  }
+  const dupApplyMarkBtn = $('#dup-apply-mark');
+  if (dupApplyMarkBtn) {
+    dupApplyMarkBtn.addEventListener('click', () => applyDuplicateMarks(true));
+  }
+  const dupExportCleanBtn = $('#dup-export-clean');
+  if (dupExportCleanBtn) {
+    dupExportCleanBtn.addEventListener('click', () => {
+      const count = applyDuplicateMarks(false);
+      if (count > 0 || state.dupItems.length === 0) {
+        closeDuplicateFilter();
+        saveKml(false);
+      }
+    });
+  }
+  const dupUnmarkAllBtn = $('#dup-unmark-all');
+  if (dupUnmarkAllBtn) {
+    dupUnmarkAllBtn.addEventListener('click', () => {
+      unmarkAllDuplicates();
+      closeDuplicateFilter();
+    });
+  }
+  const dupViewInDetailsBtn = $('#dup-view-in-details');
+  if (dupViewInDetailsBtn) {
+    dupViewInDetailsBtn.addEventListener('click', () => {
+      state.detailOnlyDuplicates = true;
+      updateDuplicateBadges();
+      activateTab('details');
+      renderDetails();
+      closeDuplicateFilter();
+    });
+  }
   $('#detail-search-button').addEventListener('click', () => { state.search = els.detailSearch.value; renderDetails(); });
   els.detailSearch.addEventListener('keydown', event => { if (event.key === 'Enter') { state.search = els.detailSearch.value; renderDetails(); } });
-  $('#detail-show-all').addEventListener('click', () => { els.detailSearch.value = ''; state.search = ''; renderDetails(); });
+  $('#detail-show-all').addEventListener('click', () => {
+    els.detailSearch.value = '';
+    state.search = '';
+    state.detailOnlyDuplicates = false;
+    updateDuplicateBadges();
+    renderDetails();
+  });
   $('#mark-selected').addEventListener('click', () => markSelected(true));
   $('#unmark-selected').addEventListener('click', () => markSelected(false));
   $('#delete-search-results').addEventListener('click', deleteSearchResults);
