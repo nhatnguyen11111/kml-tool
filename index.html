@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chuyển Đổi Đường / Vùng &amp; Xóa Thuộc Tính KML</title>
-  <link rel="stylesheet" href="styles.css?v=14">
+  <link rel="stylesheet" href="styles.css?v=15">
 </head>
 <body>
   <main class="app-shell">
@@ -725,42 +725,49 @@
           <div class="dup-field">
             <label for="dup-mode">1. Chế độ phát hiện nét trùng / đè</label>
             <select id="dup-mode">
-              <option value="all_overlap" selected>Trùng khít 100% &amp; Nét ngắn đè hoàn toàn lên nét dài (Khuyên dùng)</option>
-              <option value="exact">Chỉ nét trùng khít 100% toàn bộ đỉnh (Cùng chiều &amp; Ngược chiều)</option>
-              <option value="partial_50">Nét trùng hoặc đè một phần (≥ 50% chiều dài / số đoạn)</option>
-              <option value="any_segment">Mọi nét có ít nhất 1 đoạn thẳng đè lên nhau (≥ 1 đoạn)</option>
+              <option value="all_segments" selected>Tất cả nét trùng 100% &amp; Đoạn cạnh đè nhau (Lọc sạch 100% nét đè — Khuyên dùng)</option>
+              <option value="all_overlap">Chỉ đối tượng bị trùng / đè toàn bộ 100% chiều dài</option>
+              <option value="partial_50">Đối tượng bị trùng / đè từ ≥ 50% chiều dài trở lên</option>
+              <option value="exact">Chỉ đối tượng trùng khít 100% toàn bộ đỉnh tọa độ</option>
             </select>
           </div>
 
           <div class="dup-field">
-            <label for="dup-scope">2. Phạm vi so sánh hình học</label>
-            <select id="dup-scope">
-              <option value="same_type" selected>Trong cùng kiểu hình học (Đường ↔ Đường, Vùng ↔ Vùng)</option>
-              <option value="cross_type">Quét chéo mọi kiểu (Bắt cả Đường đè lên cạnh Vùng &amp; ngược lại)</option>
-              <option value="line_on_polygon">Chỉ lọc Đường (LineString) nằm đè lên cạnh Vùng (Polygon)</option>
+            <label for="dup-action-type">2. Phương thức xử lý nét bị trùng / đè</label>
+            <select id="dup-action-type">
+              <option value="trim_and_delete" selected>Xóa nét trùng 100% &amp; Cắt bỏ đoạn cạnh bị đè (Giữ lại đoạn không trùng — Khuyên dùng)</option>
+              <option value="delete_whole_object">Xóa nguyên cả đối tượng (Placemark) nếu có đoạn bị trùng / đè</option>
             </select>
           </div>
 
           <div class="dup-field">
-            <label for="dup-tolerance">3. Sai số khoảng cách cho phép</label>
+            <label for="dup-tolerance">3. Sai số khoảng cách bắt nét đè</label>
             <select id="dup-tolerance">
               <option value="0">0 m — Chính xác tuyệt đối tọa độ</option>
-              <option value="0.001">1 mm (0.001 m)</option>
-              <option value="0.01" selected>1 cm (0.01 m) — Khuyên dùng</option>
+              <option value="0.01">1 cm (0.01 m)</option>
               <option value="0.05">5 cm (0.05 m)</option>
-              <option value="0.1">10 cm (0.10 m)</option>
+              <option value="0.15">15 cm (0.15 m)</option>
+              <option value="0.3" selected>30 cm (0.30 m) — Khuyên dùng (Bản đồ địa chính / hiện trạng)</option>
               <option value="0.5">50 cm (0.50 m)</option>
               <option value="1">1 mét (1.00 m)</option>
+              <option value="2">2 mét (2.00 m)</option>
             </select>
           </div>
 
           <div class="dup-field">
-            <label for="dup-priority">4. Quy tắc ưu tiên giữ lại (Bản gốc)</label>
-            <select id="dup-priority">
-              <option value="keep_first" selected>Giữ đối tượng xuất hiện trước / nét dài hơn (Xóa nét sau)</option>
-              <option value="keep_longest">Luôn giữ đối tượng dài hơn / nhiều đỉnh hơn (Ưu tiên Vùng)</option>
-              <option value="keep_last">Giữ đối tượng xuất hiện sau (Xóa đối tượng xuất hiện trước)</option>
-            </select>
+            <label for="dup-scope">4. Phạm vi &amp; Thứ tự ưu tiên giữ lại</label>
+            <div class="dup-dual-select">
+              <select id="dup-scope" title="Phạm vi so sánh hình học">
+                <option value="cross_type" selected>Mọi kiểu (Đường ↔ Vùng)</option>
+                <option value="same_type">Cùng kiểu hình học</option>
+                <option value="line_on_polygon">Chỉ Đường đè cạnh Vùng</option>
+              </select>
+              <select id="dup-priority" title="Thứ tự ưu tiên giữ lại bản gốc">
+                <option value="keep_first" selected>Giữ nét trước / dài hơn</option>
+                <option value="keep_longest">Ưu tiên giữ nét dài nhất</option>
+                <option value="keep_last">Giữ nét xuất hiện sau</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -885,6 +892,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

@@ -132,6 +132,7 @@ const els = {
   detailDupCount: $('#detail-dup-count'),
   duplicateDialog: $('#duplicate-dialog'),
   dupMode: $('#dup-mode'),
+  dupActionType: $('#dup-action-type'),
   dupScope: $('#dup-scope'),
   dupTolerance: $('#dup-tolerance'),
   dupPriority: $('#dup-priority'),
@@ -214,10 +215,18 @@ function createGeometryBadge(type) {
   return span;
 }
 
-function createStatusBadge(deleted) {
+function createStatusBadge(deleted, trimmedSegments = 0) {
   const span = document.createElement('span');
-  span.className = `status-badge ${deleted ? 'is-deleted' : 'is-keep'}`;
-  span.innerHTML = deleted ? `${ICONS.trash}<span>Sẽ xóa</span>` : `${ICONS.check}<span>Giữ lại</span>`;
+  if (deleted) {
+    span.className = 'status-badge is-deleted';
+    span.innerHTML = `${ICONS.trash}<span>Sẽ xóa</span>`;
+  } else if (trimmedSegments > 0) {
+    span.className = 'status-badge is-trimmed';
+    span.innerHTML = `${ICONS.duplicate}<span>Cắt ${trimmedSegments} đoạn đè</span>`;
+  } else {
+    span.className = 'status-badge is-keep';
+    span.innerHTML = `${ICONS.check}<span>Giữ lại</span>`;
+  }
   return span;
 }
 
@@ -452,10 +461,24 @@ function totalDeleted(ruleMap = groupRuleMap()) {
   return count;
 }
 
+function totalTrimmedStats(ruleMap = groupRuleMap()) {
+  let objects = 0;
+  let segments = 0;
+  for (const pm of state.placemarks) {
+    if (isPlacemarkDeleted(pm, ruleMap)) continue;
+    if (Array.isArray(pm.trimmedChains) && pm.trimmedChains.length > 0 && pm.trimmedRemovedSegments > 0) {
+      objects += 1;
+      segments += pm.trimmedRemovedSegments;
+    }
+  }
+  return { objects, segments };
+}
+
 function updateStats() {
   const ruleMap = groupRuleMap();
   const total = state.placemarks.length;
   const deleted = totalDeleted(ruleMap);
+  const trimmed = totalTrimmedStats(ruleMap);
   const polygonCount = state.placemarks.filter(pm => pm.origType === 'Polygon').length;
   const lineCount = state.placemarks.filter(pm => pm.origType === 'LineString').length;
   const otherCount = total - polygonCount - lineCount;
@@ -472,11 +495,20 @@ function updateStats() {
   if (deleted > 0) {
     chips.push(`<span class="stat-chip stat-danger">${ICONS.trash}<span>Sẽ xóa: <strong>${deleted.toLocaleString('en-US')}</strong></span></span>`);
     chips.push(`<span class="stat-chip stat-success">${ICONS.check}<span>Còn lại: <strong>${(total - deleted).toLocaleString('en-US')}</strong></span></span>`);
-    if (!els.status.dataset.custom) {
+  }
+  if (trimmed.objects > 0) {
+    chips.push(`<span class="stat-chip stat-xyz">${ICONS.duplicate}<span>Cắt đoạn đè: <strong>${trimmed.segments.toLocaleString('en-US')} đoạn</strong> (${trimmed.objects.toLocaleString('en-US')} nét)</span></span>`);
+  }
+  if (!els.status.dataset.custom) {
+    if (deleted > 0 && trimmed.objects > 0) {
+      setStatus(`Đang chọn xóa ${deleted.toLocaleString('en-US')} đối tượng và cắt bỏ ${trimmed.segments.toLocaleString('en-US')} đoạn cạnh bị đè trên ${trimmed.objects.toLocaleString('en-US')} đối tượng.`);
+    } else if (deleted > 0) {
       setStatus(`Đang chọn xóa ${deleted.toLocaleString('en-US')} đối tượng (còn lại ${(total - deleted).toLocaleString('en-US')}).`);
+    } else if (trimmed.objects > 0) {
+      setStatus(`Đang chọn cắt bỏ ${trimmed.segments.toLocaleString('en-US')} đoạn cạnh bị đè trên ${trimmed.objects.toLocaleString('en-US')} đối tượng.`);
+    } else {
+      setStatus('Sẵn sàng thực hiện chuyển đổi hoặc xóa đối tượng.');
     }
-  } else if (!els.status.dataset.custom) {
-    setStatus('Sẵn sàng thực hiện chuyển đổi hoặc xóa đối tượng.');
   }
   const xyzCfg = getXyzConfig();
   if (xyzCfg.enabled && xyzCfg.hasOffset) {
@@ -705,7 +737,10 @@ function renderDetails() {
     const dupHostTargets = state.dupByHost.get(index);
     if (state.detailOnlyDuplicates && !dupTarget && !dupHostTargets) continue;
     const deleted = isPlacemarkDeleted(pm, ruleMap);
-    const statusText = deleted ? 'Sẽ xóa' : 'Giữ lại';
+    const trimmedCount = (!deleted && Array.isArray(pm.trimmedChains) && pm.trimmedChains.length > 0)
+      ? (pm.trimmedRemovedSegments || 1)
+      : 0;
+    const statusText = deleted ? 'Sẽ xóa' : trimmedCount > 0 ? `Cắt ${trimmedCount} đoạn đè` : 'Giữ lại';
     if (!rowMatchesSearch(pm, query, statusText)) continue;
 
     const row = document.createElement('tr');
@@ -751,7 +786,7 @@ function renderDetails() {
     cPts.textContent = `${pm.coordsCount} điểm`;
 
     const cStatus = document.createElement('td');
-    cStatus.appendChild(createStatusBadge(deleted));
+    cStatus.appendChild(createStatusBadge(deleted, trimmedCount));
 
     row.append(cIdx, cName, cGeom, cColor, cLt, cPts, cStatus);
     row.addEventListener('click', event => selectDetailRow(index, event));
@@ -1031,7 +1066,11 @@ function batchDeleteByColor(value) {
 }
 
 function clearDelete() {
-  for (const pm of state.placemarks) pm.markedDelete = false;
+  for (const pm of state.placemarks) {
+    pm.markedDelete = false;
+    pm.trimmedChains = null;
+    pm.trimmedRemovedSegments = 0;
+  }
   for (const control of state.groupControls) {
     control.delete.checked = false;
     if (control.geometry.value === DELETE_GEOM_VALUE) control.geometry.value = control.group.orig_type;
@@ -1330,19 +1369,20 @@ function closeFilter() {
 }
 
 /* =====================================================================
-   PHÁT HIỆN & LỌC XÓA NÉT TRÙNG / ĐÈ LÊN NHAU (DUPLICATE & OVERLAP ENGINE)
+   PHÁT HIỆN & LỌC XÓA NÉT TRÙNG / ĐÈ LÊN NHAU (DUPLICATE & OVERLAP ENGINE v2)
    ===================================================================== */
 
 function getDuplicateOptions() {
-  const mode = els.dupMode ? els.dupMode.value : 'all_overlap';
-  const scope = els.dupScope ? els.dupScope.value : 'same_type';
-  const tolRaw = els.dupTolerance ? Number(els.dupTolerance.value) : 0.01;
-  const toleranceMeters = Number.isFinite(tolRaw) && tolRaw >= 0 ? tolRaw : 0.01;
+  const mode = els.dupMode ? els.dupMode.value : 'all_segments';
+  const actionType = els.dupActionType ? els.dupActionType.value : 'trim_and_delete';
+  const scope = els.dupScope ? els.dupScope.value : 'cross_type';
+  const tolRaw = els.dupTolerance ? Number(els.dupTolerance.value) : 0.3;
+  const toleranceMeters = Number.isFinite(tolRaw) && tolRaw >= 0 ? tolRaw : 0.3;
   const priority = els.dupPriority ? els.dupPriority.value : 'keep_first';
   const sameLandTypeOnly = Boolean(els.dupSameLand?.checked);
   const ignoreZ = els.dupIgnoreZ ? Boolean(els.dupIgnoreZ.checked) : true;
   const cleanInternal = els.dupCleanInternal ? Boolean(els.dupCleanInternal.checked) : true;
-  return { mode, scope, toleranceMeters, priority, sameLandTypeOnly, ignoreZ, cleanInternal };
+  return { mode, actionType, scope, toleranceMeters, priority, sameLandTypeOnly, ignoreZ, cleanInternal };
 }
 
 function metricDistance(a, b, ignoreZ = true) {
@@ -1351,6 +1391,32 @@ function metricDistance(a, b, ignoreZ = true) {
   if (ignoreZ) return Math.hypot(dx, dy);
   const dz = a.mz - b.mz;
   return Math.hypot(dx, dy, dz);
+}
+
+function pointToSegmentDistance2D(pt, seg) {
+  const dx = pt.mx - seg.a.mx;
+  const dy = pt.my - seg.a.my;
+  const t = Math.max(0, Math.min(seg.len, dx * seg.ux + dy * seg.uy));
+  const projX = seg.a.mx + t * seg.ux;
+  const projY = seg.a.my + t * seg.uy;
+  return Math.hypot(pt.mx - projX, pt.my - projY);
+}
+
+function interpolatePointOnSegment(seg, ratio) {
+  const r = Math.max(0, Math.min(1, ratio));
+  if (r <= 1e-6) return seg.a;
+  if (r >= 1 - 1e-6) return seg.b;
+  const lon = seg.a.lon + r * (seg.b.lon - seg.a.lon);
+  const lat = seg.a.lat + r * (seg.b.lat - seg.a.lat);
+  const z = seg.a.z + r * (seg.b.z - seg.a.z);
+  const mx = seg.a.mx + r * (seg.b.mx - seg.a.mx);
+  const my = seg.a.my + r * (seg.b.my - seg.a.my);
+  const mz = seg.a.mz + r * (seg.b.mz - seg.a.mz);
+  const hasZ = seg.a.token.split(',').length >= 3;
+  const token = hasZ
+    ? `${lon.toFixed(10)},${lat.toFixed(10)},${z.toFixed(3)}`
+    : `${lon.toFixed(10)},${lat.toFixed(10)}`;
+  return { lon, lat, z, mx, my, mz, token };
 }
 
 function findReferenceOrigin(placemarks) {
@@ -1375,6 +1441,7 @@ function buildGeometryRecords(options) {
   const cosLat0 = Math.max(0.01, Math.cos((lat0 * Math.PI) / 180));
   const degToMeterX = (Math.PI / 180) * R * cosLat0;
   const degToMeterY = (Math.PI / 180) * R;
+  const vertexEps = Math.max(Math.min(options.toleranceMeters * 0.25, 0.02), 1e-4);
   const eps = Math.max(options.toleranceMeters, 1e-4);
 
   const records = [];
@@ -1407,7 +1474,7 @@ function buildGeometryRecords(options) {
     const dedupPts = [];
     let dupVertices = 0;
     for (const pt of rawPts) {
-      if (!dedupPts.length || metricDistance(pt, dedupPts[dedupPts.length - 1], options.ignoreZ) > eps) {
+      if (!dedupPts.length || metricDistance(pt, dedupPts[dedupPts.length - 1], options.ignoreZ) > vertexEps) {
         dedupPts.push(pt);
       } else {
         dupVertices += 1;
@@ -1418,8 +1485,7 @@ function buildGeometryRecords(options) {
     let foldBacks = 0;
     for (const pt of dedupPts) {
       pts.push(pt);
-      while (pts.length >= 3 && metricDistance(pts[pts.length - 1], pts[pts.length - 3], options.ignoreZ) <= eps) {
-        // Bắt gai gập quay đầu A -> B -> A
+      while (pts.length >= 3 && metricDistance(pts[pts.length - 1], pts[pts.length - 3], options.ignoreZ) <= vertexEps) {
         pts.splice(pts.length - 2, 2);
         foldBacks += 1;
       }
@@ -1442,7 +1508,7 @@ function buildGeometryRecords(options) {
       if (pt.my > maxY) maxY = pt.my;
     }
 
-    const hasClosingDuplicate = pts.length >= 3 && metricDistance(pts[0], pts[pts.length - 1], options.ignoreZ) <= eps;
+    const hasClosingDuplicate = pts.length >= 3 && metricDistance(pts[0], pts[pts.length - 1], options.ignoreZ) <= Math.max(vertexEps, 0.05);
     const isClosed = pm.origType === 'Polygon' || (pts.length >= 4 && hasClosingDuplicate);
     const ringPts = isClosed
       ? (hasClosingDuplicate ? pts.slice(0, -1) : pts.slice())
@@ -1458,7 +1524,7 @@ function buildGeometryRecords(options) {
         const a = segSource[i];
         const b = segSource[i + 1];
         const len = Math.hypot(b.mx - a.mx, b.my - a.my);
-        if (len <= eps) continue;
+        if (len <= 1e-4) continue;
         segments.push({
           a,
           b,
@@ -1468,7 +1534,11 @@ function buildGeometryRecords(options) {
           minX: Math.min(a.mx, b.mx),
           minY: Math.min(a.my, b.my),
           maxX: Math.max(a.mx, b.mx),
-          maxY: Math.max(a.my, b.my)
+          maxY: Math.max(a.my, b.my),
+          ownerIndex: index,
+          segIdx: segments.length,
+          landType: pm.landType,
+          origType: pm.origType
         });
         totalLen += len;
       }
@@ -1500,7 +1570,7 @@ function buildGeometryRecords(options) {
   return { records, eps };
 }
 
-function cleanCoordinatesText(rawText, origType, tolMeters = 0.001, ignoreZ = true) {
+function cleanCoordinatesText(rawText, origType, tolMeters = 0.01, ignoreZ = true) {
   const trimmed = String(rawText || '').trim();
   if (!trimmed) return { text: '', removedCount: 0 };
   const tokens = trimmed.split(/\s+/).filter(Boolean);
@@ -1511,7 +1581,7 @@ function cleanCoordinatesText(rawText, origType, tolMeters = 0.001, ignoreZ = tr
   let lat0 = null;
   let degToMeterX = 111319.49;
   let degToMeterY = 111319.49;
-  const eps = Math.max(tolMeters, 1e-4);
+  const eps = Math.max(Math.min(tolMeters, 0.05), 1e-4);
 
   const parsed = [];
   for (const token of tokens) {
@@ -1587,7 +1657,6 @@ function checkExactVertexMatch(gA, gB, eps, ignoreZ) {
     return null;
   }
 
-  // Hai đường hở có cùng số đỉnh
   if (!gA.isClosed && !gB.isClosed && gA.pts.length === gB.pts.length) {
     const n = gA.pts.length;
     let forward = true;
@@ -1609,7 +1678,6 @@ function checkExactVertexMatch(gA, gB, eps, ignoreZ) {
     if (reverse) return { dir: 'reverse' };
   }
 
-  // Hai vòng khép kín có cùng số đỉnh vòng
   if (gA.isClosed && gB.isClosed && gA.ringPts.length >= 3 && gA.ringPts.length === gB.ringPts.length) {
     const m = gA.ringPts.length;
     for (let s = 0; s < m; s += 1) {
@@ -1637,167 +1705,121 @@ function checkExactVertexMatch(gA, gB, eps, ignoreZ) {
   return null;
 }
 
-function computeSegmentCoverage(targetRec, hostRec, eps, ignoreZ) {
-  if (!targetRec.segments.length || !hostRec.segments.length || targetRec.totalLen <= eps) {
-    return { lengthRatio: 0, segRatio: 0, sharedSegments: 0, totalSegments: targetRec.segments.length, allCovered: false };
+/**
+ * Tính khoảng chiếu [u0, u1] trên đoạn s = (A -> B, dài L) bị đè bởi đoạn e = (C -> D)
+ * trong phạm vi sai số khoảng cách eps (mét).
+ */
+function computeSegmentOverlapInterval(s, e, eps, ignoreZ = true) {
+  const L = s.len;
+  if (L <= 1e-4 || e.len <= 1e-4) return null;
+
+  const dCx = e.a.mx - s.a.mx;
+  const dCy = e.a.my - s.a.my;
+  const dDx = e.b.mx - s.a.mx;
+  const dDy = e.b.my - s.a.my;
+
+  const tC = dCx * s.ux + dCy * s.uy;
+  const tD = dDx * s.ux + dDy * s.uy;
+  const pC = -dCx * s.uy + dCy * s.ux;
+  const pD = -dDx * s.uy + dDy * s.ux;
+
+  // Kiểm tra 1 (Bao lồi Capsule): cả 2 đầu mút của s đều nằm trong ống bán kính eps quanh đoạn e
+  const distAtoE = pointToSegmentDistance2D(s.a, e);
+  const distBtoE = pointToSegmentDistance2D(s.b, e);
+  const cosTheta = Math.abs(s.ux * e.ux + s.uy * e.uy);
+
+  if (distAtoE <= eps && distBtoE <= eps && cosTheta >= 0.85) {
+    if (!ignoreZ) {
+      if (Math.abs(s.a.mz - e.a.mz) > eps * 2 && Math.abs(s.a.mz - e.b.mz) > eps * 2) return null;
+    }
+    return [0, L];
   }
 
-  let totalCoveredLen = 0;
-  let sharedSegments = 0;
+  // Kiểm tra 2: cả 2 đầu mút của e đều nằm trong ống bán kính eps quanh đoạn s
+  const distCtoS = pointToSegmentDistance2D(e.a, s);
+  const distDtoS = pointToSegmentDistance2D(e.b, s);
+  const bothEOnS = distCtoS <= eps && distDtoS <= eps && cosTheta >= 0.85;
 
-  for (const s of targetRec.segments) {
-    const L = s.len;
-    const intervals = [];
-
-    for (const e of hostRec.segments) {
-      if (
-        e.maxX < s.minX - eps ||
-        e.minX > s.maxX + eps ||
-        e.maxY < s.minY - eps ||
-        e.minY > s.maxY + eps
-      ) {
-        continue;
-      }
-
-      // Kiểm tra góc song song giữa 2 đoạn thẳng (tránh bắt nhầm 2 đường cắt nhau chữ X)
-      const sinTheta = Math.abs(s.ux * e.uy - s.uy * e.ux);
-      const minSegLen = Math.min(L, e.len);
-      if (sinTheta * minSegLen > Math.max(eps * 2.2, 0.035 * minSegLen)) {
-        continue;
-      }
-
-      const dCx = e.a.mx - s.a.mx;
-      const dCy = e.a.my - s.a.my;
-      const dDx = e.b.mx - s.a.mx;
-      const dDy = e.b.my - s.a.my;
-
-      const tC = dCx * s.ux + dCy * s.uy;
-      const tD = dDx * s.ux + dDy * s.uy;
-      const pC = -dCx * s.uy + dCy * s.ux;
-      const pD = -dDx * s.uy + dDy * s.ux;
-
-      const tMin = Math.min(tC, tD);
-      const tMax = Math.max(tC, tD);
-      const u0 = Math.max(0, tMin);
-      const u1 = Math.min(L, tMax);
-      const overlapSpan = u1 - u0;
-
-      if (overlapSpan <= Math.min(eps * 1.5, L * 0.25)) continue;
-
-      const dt = tD - tC;
-      if (Math.abs(dt) <= 1e-9) continue;
-
-      const a0 = Math.max(0, Math.min(1, (u0 - tC) / dt));
-      const a1 = Math.max(0, Math.min(1, (u1 - tC) / dt));
-      const perp0 = Math.abs(pC + a0 * (pD - pC));
-      const perp1 = Math.abs(pC + a1 * (pD - pC));
-      if (perp0 > eps || perp1 > eps) continue;
-
-      if (!ignoreZ) {
-        const sRatio0 = u0 / L;
-        const sRatio1 = u1 / L;
-        const zs0 = s.a.mz + sRatio0 * (s.b.mz - s.a.mz);
-        const zs1 = s.a.mz + sRatio1 * (s.b.mz - s.a.mz);
-        const ze0 = e.a.mz + a0 * (e.b.mz - e.a.mz);
-        const ze1 = e.a.mz + a1 * (e.b.mz - e.a.mz);
-        if (Math.abs(zs0 - ze0) > eps || Math.abs(zs1 - ze1) > eps) continue;
-      }
-
-      intervals.push([u0, u1]);
-    }
-
-    if (!intervals.length) continue;
-
-    intervals.sort((x, y) => x[0] - y[0]);
-    let mergedLen = 0;
-    let curStart = intervals[0][0];
-    let curEnd = intervals[0][1];
-    for (let k = 1; k < intervals.length; k += 1) {
-      const [nextStart, nextEnd] = intervals[k];
-      if (nextStart <= curEnd + eps) {
-        if (nextEnd > curEnd) curEnd = nextEnd;
-      } else {
-        mergedLen += curEnd - curStart;
-        curStart = nextStart;
-        curEnd = nextEnd;
-      }
-    }
-    mergedLen += curEnd - curStart;
-    const clampedLen = Math.min(L, mergedLen);
-    totalCoveredLen += clampedLen;
-
-    if (clampedLen >= Math.max(L - eps * 1.5, L * 0.85)) {
-      sharedSegments += 1;
-    }
-  }
-
-  const lengthRatio = Math.min(1, totalCoveredLen / targetRec.totalLen);
-  const totalSegments = targetRec.segments.length;
-  const segRatio = totalSegments > 0 ? sharedSegments / totalSegments : 0;
-  const allCovered = sharedSegments === totalSegments && lengthRatio >= 0.96;
-
-  return {
-    lengthRatio,
-    segRatio,
-    sharedSegments,
-    totalSegments,
-    allCovered
-  };
-}
-
-function chooseHostAndTarget(recA, recB, covAonB, covBonA, options, eps) {
-  if (options.scope === 'line_on_polygon') {
-    if (recA.pm.origType === 'LineString' && recB.pm.origType === 'Polygon') {
-      return { target: recA, host: recB, cov: covAonB };
-    }
-    if (recB.pm.origType === 'LineString' && recA.pm.origType === 'Polygon') {
-      return { target: recB, host: recA, cov: covBonA };
-    }
+  // Kiểm tra hướng song song (cho phép lệch góc tới ~20 độ khi một cạnh có đỉnh gãy nhẹ như P3-P4-P5)
+  if (!bothEOnS && cosTheta < 0.935 && !(Math.abs(pC) <= eps && Math.abs(pD) <= eps)) {
     return null;
   }
 
-  // Nếu một nét nằm đè hoàn toàn lên nét dài hơn thì luôn giữ nét dài hơn
-  if (covAonB.allCovered && !covBonA.allCovered) {
-    return { target: recA, host: recB, cov: covAonB };
-  }
-  if (covBonA.allCovered && !covAonB.allCovered) {
-    return { target: recB, host: recA, cov: covBonA };
+  // Cắt đoạn (tC, pC) -> (tD, pD) vào dải vuông góc |p| <= eps
+  let r0 = 0;
+  let r1 = 1;
+  const dp = pD - pC;
+  if (Math.abs(dp) <= 1e-9) {
+    if (Math.abs(pC) > eps) return null;
+  } else {
+    const ra = (-eps - pC) / dp;
+    const rb = (eps - pC) / dp;
+    r0 = Math.max(0, Math.min(ra, rb));
+    r1 = Math.min(1, Math.max(ra, rb));
+    if (r1 <= r0) return null;
   }
 
-  // Nếu cả hai trùng 100% hoặc đều trùng một phần
-  if (options.priority === 'keep_longest') {
-    if (recA.pm.origType !== recB.pm.origType) {
-      if (recA.pm.origType === 'Polygon') return { target: recB, host: recA, cov: covBonA };
-      if (recB.pm.origType === 'Polygon') return { target: recA, host: recB, cov: covAonB };
+  const dt = tD - tC;
+  const t0 = tC + r0 * dt;
+  const t1 = tC + r1 * dt;
+  let u0 = Math.max(0, Math.min(t0, t1));
+  let u1 = Math.min(L, Math.max(t0, t1));
+  const rawSpan = u1 - u0;
+
+  const minRequiredSpan = Math.min(Math.max(eps * 1.4, 0.15), L * 0.35);
+  if (rawSpan <= minRequiredSpan) return null;
+
+  if (!ignoreZ) {
+    const zs0 = s.a.mz + (u0 / L) * (s.b.mz - s.a.mz);
+    const zs1 = s.a.mz + (u1 / L) * (s.b.mz - s.a.mz);
+    const ze0 = e.a.mz + r0 * (e.b.mz - e.a.mz);
+    const ze1 = e.a.mz + r1 * (e.b.mz - e.a.mz);
+    if (Math.abs(zs0 - ze0) > eps * 1.5 || Math.abs(zs1 - ze1) > eps * 1.5) return null;
+  }
+
+  // Khử sai số hở đầu mút nhỏ để không tạo mẩu vụn vài cm ở hai đầu đoạn thẳng
+  const snapMargin = Math.max(eps * 2.0, 0.30);
+  if (u0 <= snapMargin) u0 = 0;
+  if (u1 >= L - snapMargin) u1 = L;
+
+  return [u0, u1];
+}
+
+function stitchKeptPiecesIntoChains(keptPieces, eps, ignoreZ = true) {
+  if (!keptPieces.length) return [];
+  const joinTol = Math.max(eps * 1.5, 0.05);
+  const pointChains = [];
+
+  for (const piece of keptPieces) {
+    if (!pointChains.length) {
+      pointChains.push([piece.a, piece.b]);
+      continue;
     }
-    if (Math.abs(recA.totalLen - recB.totalLen) > eps * 2) {
-      return recA.totalLen >= recB.totalLen
-        ? { target: recB, host: recA, cov: covBonA }
-        : { target: recA, host: recB, cov: covAonB };
-    }
-    if (recA.pts.length !== recB.pts.length) {
-      return recA.pts.length >= recB.pts.length
-        ? { target: recB, host: recA, cov: covBonA }
-        : { target: recA, host: recB, cov: covAonB };
+    const lastChain = pointChains[pointChains.length - 1];
+    const lastPt = lastChain[lastChain.length - 1];
+    if (metricDistance(lastPt, piece.a, ignoreZ) <= joinTol) {
+      lastChain.push(piece.b);
+    } else {
+      pointChains.push([piece.a, piece.b]);
     }
   }
 
-  if (options.priority === 'keep_last') {
-    return recA.index > recB.index
-      ? { target: recB, host: recA, cov: covBonA }
-      : { target: recA, host: recB, cov: covAonB };
+  // Nếu hình gốc là vòng khép kín bị cắt đoạn ở giữa, nối chuỗi cuối với chuỗi đầu qua điểm khép vòng
+  if (pointChains.length >= 2) {
+    const firstChain = pointChains[0];
+    const lastChain = pointChains[pointChains.length - 1];
+    const firstPt = firstChain[0];
+    const lastPt = lastChain[lastChain.length - 1];
+    if (metricDistance(lastPt, firstPt, ignoreZ) <= joinTol) {
+      const merged = [...lastChain, ...firstChain.slice(1)];
+      pointChains[0] = merged;
+      pointChains.pop();
+    }
   }
 
-  // Mặc định keep_first: nếu một nét có tỷ lệ bị đè cao hơn hẳn thì nét bị đè nhiều hơn là target
-  if (Math.abs(covAonB.lengthRatio - covBonA.lengthRatio) > 0.15) {
-    return covAonB.lengthRatio > covBonA.lengthRatio
-      ? { target: recA, host: recB, cov: covAonB }
-      : { target: recB, host: recA, cov: covBonA };
-  }
-
-  return recA.index < recB.index
-    ? { target: recB, host: recA, cov: covBonA }
-    : { target: recA, host: recB, cov: covAonB };
+  return pointChains
+    .filter(chain => chain.length >= 2)
+    .map(chain => chain.map(pt => pt.token).join(' '));
 }
 
 function scanDuplicateGeometries(customOptions = null) {
@@ -1811,193 +1833,369 @@ function scanDuplicateGeometries(customOptions = null) {
 
   const options = customOptions || getDuplicateOptions();
   const { records, eps } = buildGeometryRecords(options);
-
-  // Sắp xếp theo minX để quét nhanh Bounding Box (Sweep-and-Prune)
   const validRecords = records.filter(r => r.pts.length > 0 && Number.isFinite(r.minX));
-  validRecords.sort((a, b) => a.minX - b.minX);
 
-  const candidateByTarget = new Map();
-
-  for (let i = 0; i < validRecords.length; i += 1) {
-    const recA = validRecords[i];
-    for (let j = i + 1; j < validRecords.length; j += 1) {
-      const recB = validRecords[j];
-      if (recB.minX > recA.maxX + eps) break;
-      if (recB.maxY < recA.minY - eps || recB.minY > recA.maxY + eps) continue;
-
-      if (options.sameLandTypeOnly && recA.pm.landType !== recB.pm.landType) continue;
-      if (options.scope === 'same_type' && recA.pm.origType !== recB.pm.origType) continue;
-      if (options.scope === 'line_on_polygon') {
-        const validPair =
-          (recA.pm.origType === 'LineString' && recB.pm.origType === 'Polygon') ||
-          (recB.pm.origType === 'LineString' && recA.pm.origType === 'Polygon');
-        if (!validPair) continue;
+  // Sắp xếp thứ tự ưu tiên giữ lại làm bản gốc trước khi đưa vào bể đoạn thẳng (keptPool)
+  const orderedRecords = validRecords.slice().sort((a, b) => {
+    if (options.scope === 'line_on_polygon') {
+      if (a.pm.origType !== b.pm.origType) {
+        return a.pm.origType === 'Polygon' ? -1 : 1;
       }
-
-      // 1. Kiểm tra trùng khít 100% toàn bộ đỉnh
-      const bboxExact =
-        Math.abs(recA.minX - recB.minX) <= eps &&
-        Math.abs(recA.minY - recB.minY) <= eps &&
-        Math.abs(recA.maxX - recB.maxX) <= eps &&
-        Math.abs(recA.maxY - recB.maxY) <= eps;
-
-      let exactInfo = null;
-      if (bboxExact) {
-        exactInfo = checkExactVertexMatch(recA, recB, eps, options.ignoreZ);
+    }
+    if (options.priority === 'keep_longest') {
+      if (a.pm.origType !== b.pm.origType) {
+        if (a.pm.origType === 'Polygon') return -1;
+        if (b.pm.origType === 'Polygon') return 1;
       }
+      if (Math.abs(b.totalLen - a.totalLen) > eps * 2) {
+        return b.totalLen - a.totalLen;
+      }
+      if (b.pts.length !== a.pts.length) {
+        return b.pts.length - a.pts.length;
+      }
+      return a.index - b.index;
+    }
+    if (options.priority === 'keep_last') {
+      return b.index - a.index;
+    }
+    // Mặc định keep_first: nếu quét chéo mọi kiểu thì vẫn ưu tiên giữ Vùng (Polygon) trước Đường (LineString)
+    if (options.scope === 'cross_type' && a.pm.origType !== b.pm.origType) {
+      if (a.pm.origType === 'Polygon') return -1;
+      if (b.pm.origType === 'Polygon') return 1;
+    }
+    return a.index - b.index;
+  });
 
-      if (exactInfo) {
-        const totalSegs = Math.max(1, recA.segments.length);
-        const covFull = {
-          lengthRatio: 1,
-          segRatio: 1,
-          sharedSegments: totalSegs,
-          totalSegments: totalSegs,
-          allCovered: true
-        };
-        const chosen = chooseHostAndTarget(recA, recB, covFull, covFull, options, eps);
-        if (!chosen) continue;
+  const keptPool = [];
+  const keptWholeRecords = [];
+  const detectedItems = [];
 
-        const isCross = chosen.target.pm.origType !== chosen.host.pm.origType;
-        const matchCategory = isCross ? 'cross' : 'exact';
-        const matchLabel = isCross
-          ? 'Đường trùng khít biên Vùng (100%)'
-          : exactInfo.dir === 'reverse'
-            ? 'Trùng khít 100% (Ngược chiều)'
-            : exactInfo.dir === 'cyclic'
-              ? 'Trùng khít 100% (Lệch đỉnh đầu)'
-              : 'Trùng khít 100%';
-        const shortBadge = isCross ? 'Đè biên Vùng' : 'Trùng 100%';
-
-        const prev = candidateByTarget.get(chosen.target.index);
-        const score = 1000;
-        if (!prev || score > prev.score || (score === prev.score && chosen.host.index < prev.hostIndex)) {
-          candidateByTarget.set(chosen.target.index, {
-            targetIndex: chosen.target.index,
-            hostIndex: chosen.host.index,
-            matchType: `exact_${exactInfo.dir}`,
-            matchCategory,
-            matchLabel,
-            shortBadge,
-            subText: `${chosen.target.pts.length} đỉnh khớp hoàn toàn (sai số ≤ ${options.toleranceMeters}m)`,
-            overlapRatio: 1,
-            sharedSegments: totalSegs,
-            totalSegments: totalSegs,
-            score
-          });
+  for (const rec of orderedRecords) {
+    // 1. Đối tượng dạng Điểm (Point)
+    if (rec.segments.length === 0) {
+      let matchedHost = null;
+      for (const hostRec of keptWholeRecords) {
+        if (options.sameLandTypeOnly && hostRec.pm.landType !== rec.pm.landType) continue;
+        if (options.scope === 'same_type' && hostRec.pm.origType !== rec.pm.origType) continue;
+        if (options.scope === 'line_on_polygon') continue;
+        if (metricDistance(rec.pts[0], hostRec.pts[0], options.ignoreZ) <= eps) {
+          matchedHost = hostRec;
+          break;
         }
-        continue;
       }
-
-      if (options.mode === 'exact') continue;
-      if (!recA.segments.length || !recB.segments.length) continue;
-
-      // Trong chế độ all_overlap, ít nhất 1 hình phải nằm gọn trong BBox của hình kia
-      if (options.mode === 'all_overlap') {
-        const aInB =
-          recA.minX >= recB.minX - eps &&
-          recA.minY >= recB.minY - eps &&
-          recA.maxX <= recB.maxX + eps &&
-          recA.maxY <= recB.maxY + eps &&
-          recA.totalLen <= recB.totalLen + eps * Math.max(2, recA.segments.length);
-        const bInA =
-          recB.minX >= recA.minX - eps &&
-          recB.minY >= recA.minY - eps &&
-          recB.maxX <= recA.maxX + eps &&
-          recB.maxY <= recA.maxY + eps &&
-          recB.totalLen <= recA.totalLen + eps * Math.max(2, recB.segments.length);
-        if (!aInB && !bInA) continue;
+      if (matchedHost) {
+        detectedItems.push({
+          targetIndex: rec.index,
+          hostIndex: matchedHost.index,
+          hostIndices: [matchedHost.index],
+          isFullOverlap: true,
+          keptChains: [],
+          keptSegmentCount: 0,
+          matchType: 'exact_point',
+          matchCategory: 'exact',
+          matchLabel: 'Điểm trùng khít 100%',
+          shortBadge: 'Trùng 100%',
+          subText: `Trùng tọa độ điểm với #${matchedHost.index + 1}`,
+          overlapRatio: 1,
+          sharedSegments: 1,
+          totalSegments: 1
+        });
+      } else {
+        keptWholeRecords.push(rec);
       }
+      continue;
+    }
 
-      const covAonB = computeSegmentCoverage(recA, recB, eps, options.ignoreZ);
-      const covBonA = computeSegmentCoverage(recB, recA, eps, options.ignoreZ);
-
-      if (covAonB.sharedSegments === 0 && covBonA.sharedSegments === 0) continue;
-
-      const chosen = chooseHostAndTarget(recA, recB, covAonB, covBonA, options, eps);
-      if (!chosen) continue;
-
-      const { target, host, cov } = chosen;
-      if (options.mode === 'all_overlap' && !cov.allCovered) continue;
-      if (options.mode === 'partial_50' && cov.lengthRatio < 0.5 && cov.segRatio < 0.5) continue;
-      if (options.mode === 'any_segment' && cov.sharedSegments < 1) continue;
-
-      // Không đánh dấu xóa nhầm 2 Vùng (Polygon) liền kề chỉ chung 1-2 cạnh ranh giới trừ khi trùng >= 95%
+    // 2. Kiểm tra nhanh trùng khít 100% toàn bộ đỉnh với một đối tượng đã giữ
+    let exactHost = null;
+    let exactDir = 'same';
+    for (const hostRec of keptWholeRecords) {
+      if (options.sameLandTypeOnly && hostRec.pm.landType !== rec.pm.landType) continue;
+      if (options.scope === 'same_type' && hostRec.pm.origType !== rec.pm.origType) continue;
+      if (options.scope === 'line_on_polygon' && !(rec.pm.origType === 'LineString' && hostRec.pm.origType === 'Polygon')) continue;
       if (
-        target.pm.origType === 'Polygon' &&
-        host.pm.origType === 'Polygon' &&
-        !cov.allCovered &&
-        cov.lengthRatio < 0.95
+        Math.abs(rec.minX - hostRec.minX) > eps ||
+        Math.abs(rec.minY - hostRec.minY) > eps ||
+        Math.abs(rec.maxX - hostRec.maxX) > eps ||
+        Math.abs(rec.maxY - hostRec.maxY) > eps
       ) {
         continue;
       }
-
-      const pct = Math.round(cov.lengthRatio * 100);
-      const isCross = target.pm.origType !== host.pm.origType;
-      let matchCategory = 'contained';
-      let matchLabel = `Nét đè hoàn toàn (100%)`;
-      let shortBadge = 'Đè 100%';
-
-      if (isCross) {
-        matchCategory = 'cross';
-        matchLabel = cov.allCovered
-          ? `Đường đè hoàn toàn lên cạnh Vùng (100%)`
-          : `Đường đè cạnh Vùng (${cov.sharedSegments}/${cov.totalSegments} đoạn · ${pct}%)`;
-        shortBadge = cov.allCovered ? 'Đè cạnh Vùng' : `Đè ${pct}%`;
-      } else if (cov.allCovered && Math.abs(target.totalLen - host.totalLen) <= eps * 3) {
-        matchCategory = 'exact';
-        matchLabel = 'Trùng khít hình học (100%)';
-        shortBadge = 'Trùng 100%';
-      } else if (cov.allCovered) {
-        matchCategory = 'contained';
-        matchLabel = `Nét ngắn đè 100% lên nét dài`;
-        shortBadge = 'Đè 100%';
-      } else {
-        matchCategory = 'partial';
-        matchLabel = `Đè một phần (${cov.sharedSegments}/${cov.totalSegments} đoạn · ${pct}%)`;
-        shortBadge = `Đè ${pct}%`;
-      }
-
-      const score = Math.round(cov.lengthRatio * 500) + cov.sharedSegments;
-      const prev = candidateByTarget.get(target.index);
-      if (!prev || score > prev.score || (score === prev.score && host.index < prev.hostIndex)) {
-        candidateByTarget.set(target.index, {
-          targetIndex: target.index,
-          hostIndex: host.index,
-          matchType: cov.allCovered ? 'contained_100' : 'partial_overlap',
-          matchCategory,
-          matchLabel,
-          shortBadge,
-          subText: `Trùng ${cov.sharedSegments}/${cov.totalSegments} đoạn thẳng (${pct}% chiều dài nét)`,
-          overlapRatio: cov.lengthRatio,
-          sharedSegments: cov.sharedSegments,
-          totalSegments: cov.totalSegments,
-          score
-        });
-      }
-    }
-  }
-
-  // Khử chuỗi bắc cầu (nếu A đè B và B đè C thì trỏ A trực tiếp về gốc C để C luôn được giữ lại)
-  const items = Array.from(candidateByTarget.values());
-  for (const item of items) {
-    const visited = new Set([item.targetIndex]);
-    let currHost = item.hostIndex;
-    while (candidateByTarget.has(currHost)) {
-      const nextHost = candidateByTarget.get(currHost).hostIndex;
-      if (visited.has(nextHost)) {
-        // Phá vòng lặp nếu có
-        candidateByTarget.delete(currHost);
+      const ex = checkExactVertexMatch(rec, hostRec, eps, options.ignoreZ);
+      if (ex) {
+        exactHost = hostRec;
+        exactDir = ex.dir;
         break;
       }
-      visited.add(currHost);
-      currHost = nextHost;
     }
-    item.hostIndex = currHost;
+
+    if (exactHost) {
+      const totalSegs = rec.segments.length;
+      const isCross = rec.pm.origType !== exactHost.pm.origType;
+      detectedItems.push({
+        targetIndex: rec.index,
+        hostIndex: exactHost.index,
+        hostIndices: [exactHost.index],
+        isFullOverlap: true,
+        keptChains: [],
+        keptSegmentCount: 0,
+        matchType: `exact_${exactDir}`,
+        matchCategory: isCross ? 'cross' : 'exact',
+        matchLabel: isCross
+          ? 'Đường trùng khít biên Vùng (100%)'
+          : exactDir === 'reverse'
+            ? 'Trùng khít 100% (Ngược chiều)'
+            : exactDir === 'cyclic'
+              ? 'Trùng khít 100% (Lệch đỉnh đầu)'
+              : 'Trùng khít 100%',
+        shortBadge: 'Trùng 100%',
+        subText: `Khớp toàn bộ ${rec.pts.length} đỉnh · Xóa nguyên đối tượng`,
+        overlapRatio: 1,
+        sharedSegments: totalSegs,
+        totalSegments: totalSegs
+      });
+      continue;
+    }
+
+    if (options.mode === 'exact') {
+      keptWholeRecords.push(rec);
+      for (const s of rec.segments) keptPool.push(s);
+      continue;
+    }
+
+    // 3. Quét tích lũy từng đoạn thẳng của rec so với toàn bộ bể đoạn thẳng đã vẽ (keptPool)
+    const totalSegments = rec.segments.length;
+    let sharedSegments = 0;
+    let totalCoveredLen = 0;
+    const hostWeightByIndex = new Map();
+    const keptPieces = [];
+    const newlyAddedPoolSegments = [];
+
+    for (let sIdx = 0; sIdx < totalSegments; sIdx += 1) {
+      const s = rec.segments[sIdx];
+      const L = s.len;
+      const rawIntervals = [];
+
+      for (const e of keptPool) {
+        if (
+          e.maxX < s.minX - eps ||
+          e.minX > s.maxX + eps ||
+          e.maxY < s.minY - eps ||
+          e.minY > s.maxY + eps
+        ) {
+          continue;
+        }
+        if (options.sameLandTypeOnly && e.landType !== rec.pm.landType) continue;
+        if (options.scope === 'same_type' && e.origType !== rec.pm.origType) continue;
+        if (options.scope === 'line_on_polygon' && !(rec.pm.origType === 'LineString' && e.origType === 'Polygon')) continue;
+
+        // Nếu so sánh với đoạn trước của chính cùng đối tượng rec, bỏ qua 2 đoạn kề nhau nối tiếp bình thường
+        if (e.ownerIndex === rec.index) {
+          const isAdjacent =
+            Math.abs(sIdx - e.segIdx) <= 1 ||
+            (rec.isClosed && ((sIdx === totalSegments - 1 && e.segIdx === 0) || (sIdx === 0 && e.segIdx === totalSegments - 1)));
+          if (isAdjacent) {
+            const dot = s.ux * e.ux + s.uy * e.uy;
+            // Chỉ bắt nếu 2 đoạn kề nhau gập đè ngược lại 180 độ (dot < -0.92)
+            if (dot >= -0.92) continue;
+          }
+        }
+
+        const interval = computeSegmentOverlapInterval(s, e, eps, options.ignoreZ);
+        if (!interval) continue;
+        rawIntervals.push({ u0: interval[0], u1: interval[1], hostIndex: e.ownerIndex });
+      }
+
+      if (!rawIntervals.length) {
+        keptPieces.push({ a: s.a, b: s.b, segIdx: sIdx });
+        const poolSeg = { ...s };
+        keptPool.push(poolSeg);
+        newlyAddedPoolSegments.push(poolSeg);
+        continue;
+      }
+
+      // Gộp các khoảng bị đè trên đoạn s
+      rawIntervals.sort((x, y) => x.u0 - y.u0);
+      for (const iv of rawIntervals) {
+        const span = Math.max(0, iv.u1 - iv.u0);
+        const hostIdx = iv.hostIndex;
+        hostWeightByIndex.set(hostIdx, (hostWeightByIndex.get(hostIdx) || 0) + span);
+      }
+
+      const merged = [];
+      let curStart = rawIntervals[0].u0;
+      let curEnd = rawIntervals[0].u1;
+      const gapMergeTol = Math.max(eps * 2.0, 0.30);
+
+      for (let k = 1; k < rawIntervals.length; k += 1) {
+        const next = rawIntervals[k];
+        if (next.u0 <= curEnd + gapMergeTol) {
+          if (next.u1 > curEnd) curEnd = next.u1;
+        } else {
+          merged.push([curStart, curEnd]);
+          curStart = next.u0;
+          curEnd = next.u1;
+        }
+      }
+      merged.push([curStart, curEnd]);
+
+      let covLen = 0;
+      for (const [m0, m1] of merged) covLen += m1 - m0;
+      covLen = Math.min(L, covLen);
+
+      const fullSegThreshold = Math.max(L - Math.max(eps * 2.2, 0.35), L * 0.88);
+      if (covLen >= fullSegThreshold) {
+        sharedSegments += 1;
+        totalCoveredLen += L;
+        // Đoạn thẳng s bị đè 100% -> loại bỏ hoàn toàn, không thêm vào keptPieces hay keptPool
+        continue;
+      }
+
+      // Đoạn thẳng s bị đè một phần -> cắt bỏ phần bị đè, chỉ giữ lại các phần [v0, v1] chưa bị đè
+      totalCoveredLen += covLen;
+      if (covLen >= Math.max(eps * 1.8, 0.25)) {
+        sharedSegments += 1;
+      }
+
+      const uncovered = [];
+      let cursor = 0;
+      const minKeepPieceLen = Math.max(eps * 2.2, 0.35);
+      for (const [m0, m1] of merged) {
+        if (m0 - cursor > minKeepPieceLen) {
+          uncovered.push([cursor, m0]);
+        }
+        cursor = Math.max(cursor, m1);
+      }
+      if (L - cursor > minKeepPieceLen) {
+        uncovered.push([cursor, L]);
+      }
+
+      for (const [v0, v1] of uncovered) {
+        const pStart = interpolatePointOnSegment(s, v0 / L);
+        const pEnd = interpolatePointOnSegment(s, v1 / L);
+        const subLen = Math.hypot(pEnd.mx - pStart.mx, pEnd.my - pStart.my);
+        if (subLen <= 1e-4) continue;
+        keptPieces.push({ a: pStart, b: pEnd, segIdx: sIdx });
+        const poolSeg = {
+          a: pStart,
+          b: pEnd,
+          len: subLen,
+          ux: (pEnd.mx - pStart.mx) / subLen,
+          uy: (pEnd.my - pStart.my) / subLen,
+          minX: Math.min(pStart.mx, pEnd.mx),
+          minY: Math.min(pStart.my, pEnd.my),
+          maxX: Math.max(pStart.mx, pEnd.mx),
+          maxY: Math.max(pStart.my, pEnd.my),
+          ownerIndex: rec.index,
+          segIdx: sIdx,
+          landType: rec.pm.landType,
+          origType: rec.pm.origType
+        };
+        keptPool.push(poolSeg);
+        newlyAddedPoolSegments.push(poolSeg);
+      }
+    }
+
+    if (sharedSegments === 0) {
+      keptWholeRecords.push(rec);
+      continue;
+    }
+
+    const lengthRatio = rec.totalLen > 0 ? Math.min(1, totalCoveredLen / rec.totalLen) : 1;
+    const segRatio = totalSegments > 0 ? sharedSegments / totalSegments : 1;
+    const isFullOverlap = keptPieces.length === 0 || lengthRatio >= 0.96;
+
+    // Kiểm tra điều kiện lọc theo Chế độ (mode)
+    let matchesMode = true;
+    if (options.mode === 'all_overlap' && !isFullOverlap) matchesMode = false;
+    if (options.mode === 'partial_50' && lengthRatio < 0.5 && segRatio < 0.5) matchesMode = false;
+    // Với Polygon (Vùng) chưa chuyển sang Đường, không cắt cạnh vùng liền kề trừ khi trùng >= 90% hoặc người dùng chọn xóa nguyên đối tượng
+    if (
+      rec.pm.origType === 'Polygon' &&
+      !isFullOverlap &&
+      lengthRatio < 0.90 &&
+      options.actionType !== 'delete_whole_object'
+    ) {
+      matchesMode = false;
+    }
+
+    if (!matchesMode) {
+      // Khôi phục toàn bộ đoạn của rec vào keptPool vì rec không nằm trong diện lọc
+      for (const added of newlyAddedPoolSegments) {
+        const idx = keptPool.indexOf(added);
+        if (idx !== -1) keptPool.splice(idx, 1);
+      }
+      for (const s of rec.segments) keptPool.push(s);
+      keptWholeRecords.push(rec);
+      continue;
+    }
+
+    // Nếu người dùng chọn Xóa nguyên cả đối tượng (delete_whole_object), rút các đoạn không trùng của rec ra khỏi keptPool
+    if (options.actionType === 'delete_whole_object' && !isFullOverlap) {
+      for (const added of newlyAddedPoolSegments) {
+        const idx = keptPool.indexOf(added);
+        if (idx !== -1) keptPool.splice(idx, 1);
+      }
+    }
+
+    // Xác định danh sách bản gốc (hostIndices) mà rec đè lên
+    const sortedHosts = Array.from(hostWeightByIndex.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(entry => entry[0]);
+    const externalHosts = sortedHosts.filter(h => h !== rec.index);
+    const primaryHost = externalHosts.length ? externalHosts[0] : rec.index;
+    const hostIndices = externalHosts.length ? externalHosts : [rec.index];
+
+    const keptChains = isFullOverlap ? [] : stitchKeptPiecesIntoChains(keptPieces, eps, options.ignoreZ);
+    const pct = Math.round(lengthRatio * 100);
+    const hostPm = state.placemarks[primaryHost];
+    const isCross = hostPm && rec.pm.origType !== hostPm.origType;
+    const isSelfOnly = externalHosts.length === 0;
+
+    let matchCategory = 'contained';
+    let matchLabel = '';
+    let shortBadge = '';
+    let subText = '';
+
+    if (isFullOverlap) {
+      matchCategory = isCross ? 'cross' : 'exact';
+      matchLabel = isCross
+        ? 'Đường đè 100% lên cạnh Vùng'
+        : hostIndices.length > 1
+          ? `Đè 100% lên ${hostIndices.length} nét lân cận`
+          : 'Nét trùng / đè hoàn toàn (100%)';
+      shortBadge = 'Đè 100%';
+      subText = `Trùng toàn bộ ${totalSegments}/${totalSegments} đoạn (100%) · Sẽ XÓA nguyên đối tượng`;
+    } else {
+      matchCategory = isCross ? 'cross' : 'partial';
+      matchLabel = isSelfOnly
+        ? `Nét tự đè nội bộ (${sharedSegments}/${totalSegments} đoạn)`
+        : `Đè ${sharedSegments}/${totalSegments} đoạn cạnh (${pct}%)`;
+      shortBadge = `Cắt ${sharedSegments} đoạn`;
+      subText = options.actionType === 'trim_and_delete'
+        ? `Cắt bỏ ${sharedSegments} đoạn bị đè · Giữ lại ${keptPieces.length} đoạn không trùng (${keptChains.length} nét)`
+        : `Trùng ${sharedSegments}/${totalSegments} đoạn (${pct}%) · Sẽ XÓA nguyên đối tượng`;
+    }
+
+    detectedItems.push({
+      targetIndex: rec.index,
+      hostIndex: primaryHost,
+      hostIndices,
+      isFullOverlap,
+      keptChains,
+      keptSegmentCount: keptPieces.length,
+      matchType: isFullOverlap ? 'full_overlap' : 'segment_overlap',
+      matchCategory,
+      matchLabel,
+      shortBadge,
+      subText,
+      overlapRatio: lengthRatio,
+      sharedSegments,
+      totalSegments
+    });
   }
 
-  const finalItems = Array.from(candidateByTarget.values())
-    .filter(item => item.targetIndex !== item.hostIndex)
+  const finalItems = detectedItems
     .sort((a, b) => a.targetIndex - b.targetIndex)
     .map((item, idx) => ({
       ...item,
@@ -2016,9 +2214,13 @@ function rebuildDuplicateMaps() {
   state.dupByHost.clear();
   for (const item of state.dupItems) {
     state.dupByTarget.set(item.targetIndex, item);
-    const list = state.dupByHost.get(item.hostIndex) || [];
-    list.push(item.targetIndex);
-    state.dupByHost.set(item.hostIndex, list);
+    const hosts = item.hostIndices && item.hostIndices.length ? item.hostIndices : [item.hostIndex];
+    for (const hIdx of hosts) {
+      if (hIdx === item.targetIndex) continue;
+      const list = state.dupByHost.get(hIdx) || [];
+      if (!list.includes(item.targetIndex)) list.push(item.targetIndex);
+      state.dupByHost.set(hIdx, list);
+    }
   }
 }
 
@@ -2038,7 +2240,7 @@ function updateDuplicateBadges() {
   }
 }
 
-function createDupObjectCell(pmIndex, role) {
+function createDupObjectCell(pmIndex, role, extraHosts = []) {
   const pm = state.placemarks[pmIndex];
   const wrap = document.createElement('div');
   wrap.className = 'dup-obj-cell';
@@ -2058,6 +2260,15 @@ function createDupObjectCell(pmIndex, role) {
 
   top.append(idxBadge, createGeometryBadge(pm.origType), nameSpan);
 
+  if (extraHosts.length > 1) {
+    const others = extraHosts.slice(1).map(i => `#${i + 1}`).join(', ');
+    const moreBadge = document.createElement('span');
+    moreBadge.className = 'code-badge';
+    moreBadge.textContent = `+${extraHosts.length - 1} nét (${others})`;
+    moreBadge.title = `Đè lên các đối tượng: ${extraHosts.map(i => `#${i + 1}`).join(', ')}`;
+    top.appendChild(moreBadge);
+  }
+
   const meta = document.createElement('div');
   meta.className = 'dup-obj-meta';
   meta.innerHTML = `
@@ -2073,19 +2284,28 @@ function createDupObjectCell(pmIndex, role) {
 function updateDuplicateSummaryUI() {
   if (!els.dupSummaryStats) return;
   const total = state.dupItems.length;
-  const selected = state.dupItems.filter(item => item.selected).length;
-  const uniqueHosts = new Set(state.dupItems.map(item => item.hostIndex)).size;
+  const selectedItems = state.dupItems.filter(item => item.selected);
+  const selected = selectedItems.length;
+  const options = getDuplicateOptions();
+  const fullDeleteCount = selectedItems.filter(i => i.isFullOverlap || options.actionType === 'delete_whole_object').length;
+  const trimObjCount = selected - fullDeleteCount;
+  const totalOverlappingSegs = selectedItems.reduce((acc, i) => acc + i.sharedSegments, 0);
 
   if (total === 0) {
     els.dupSummaryStats.innerHTML = `
       <span class="dup-stat-pill is-success">${ICONS.check}<span>Không phát hiện nét trùng / đè nhau theo điều kiện hiện tại</span></span>
     `;
   } else {
-    els.dupSummaryStats.innerHTML = `
-      <span class="dup-stat-pill is-danger">${ICONS.duplicate}<span>Phát hiện: <strong>${total.toLocaleString('en-US')}</strong> nét bị trùng / đè</span></span>
-      <span class="dup-stat-pill is-indigo"><span>Đang tích chọn XÓA: <strong>${selected.toLocaleString('en-US')}</strong> / ${total.toLocaleString('en-US')}</span></span>
-      <span class="dup-stat-pill is-success"><span>Giữ lại: <strong>${uniqueHosts.toLocaleString('en-US')}</strong> bản gốc</span></span>
-    `;
+    const pills = [
+      `<span class="dup-stat-pill is-danger">${ICONS.duplicate}<span>Phát hiện: <strong>${total.toLocaleString('en-US')}</strong> đối tượng (${totalOverlappingSegs.toLocaleString('en-US')} đoạn đè)</span></span>`
+    ];
+    if (fullDeleteCount > 0) {
+      pills.push(`<span class="dup-stat-pill is-danger"><span>Xóa hẳn: <strong>${fullDeleteCount.toLocaleString('en-US')}</strong> nét trùng 100%</span></span>`);
+    }
+    if (trimObjCount > 0) {
+      pills.push(`<span class="dup-stat-pill is-indigo"><span>Cắt bỏ đoạn đè: <strong>${trimObjCount.toLocaleString('en-US')}</strong> đối tượng</span></span>`);
+    }
+    els.dupSummaryStats.innerHTML = pills.join('');
   }
 
   if (els.dupCheckAll) {
@@ -2095,9 +2315,15 @@ function updateDuplicateSummaryUI() {
   }
 
   if (els.dupApplyMarkLabel) {
-    els.dupApplyMarkLabel.textContent = selected > 0
-      ? `Đánh dấu XÓA các nét đã chọn (${selected.toLocaleString('en-US')})`
-      : 'Đánh dấu XÓA các nét đã chọn';
+    if (selected === 0) {
+      els.dupApplyMarkLabel.textContent = 'Áp dụng Xóa / Cắt đoạn đè đã chọn';
+    } else if (trimObjCount > 0 && fullDeleteCount > 0) {
+      els.dupApplyMarkLabel.textContent = `Áp dụng: Xóa ${fullDeleteCount} nét & Cắt đoạn đè ${trimObjCount} nét`;
+    } else if (trimObjCount > 0) {
+      els.dupApplyMarkLabel.textContent = `Áp dụng Cắt bỏ đoạn đè (${trimObjCount.toLocaleString('en-US')} đối tượng)`;
+    } else {
+      els.dupApplyMarkLabel.textContent = `Đánh dấu XÓA các nét đã chọn (${fullDeleteCount.toLocaleString('en-US')})`;
+    }
   }
 
   if (els.dupInternalNote) {
@@ -2117,6 +2343,7 @@ function updateDuplicateSummaryUI() {
 function renderDuplicateModal() {
   if (!els.dupTableBody) return;
   els.dupTableBody.replaceChildren();
+  const options = getDuplicateOptions();
 
   if (!state.dupItems.length) {
     const tr = document.createElement('tr');
@@ -2126,7 +2353,7 @@ function renderDuplicateModal() {
       <div class="dup-empty-state">
         <div class="dup-empty-icon">${ICONS.check}</div>
         <strong>Không tìm thấy nét bị trùng hoặc đè lên nhau</strong>
-        <span>Bạn có thể thử đổi "Chế độ phát hiện" sang Trùng một phần (≥ 50%), chọn "Quét chéo mọi kiểu (Đường đè cạnh Vùng)" hoặc tăng Sai số khoảng cách.</span>
+        <span>Bạn có thể thử tăng "Sai số khoảng cách" lên 50 cm - 1 mét hoặc chọn chế độ "Tất cả nét trùng 100% & Đoạn cạnh đè nhau".</span>
       </div>
     `;
     tr.appendChild(td);
@@ -2145,7 +2372,7 @@ function renderDuplicateModal() {
     cb.type = 'checkbox';
     cb.className = 'danger-checkbox';
     cb.checked = item.selected;
-    cb.title = 'Tích chọn để đánh dấu xóa nét trùng này';
+    cb.title = 'Tích chọn để xử lý nét trùng / đoạn đè này';
     cb.addEventListener('change', () => {
       item.selected = cb.checked;
       tr.classList.toggle('is-checked', item.selected);
@@ -2162,14 +2389,22 @@ function renderDuplicateModal() {
     const badge = document.createElement('span');
     badge.className = `dup-reason-badge is-${item.matchCategory}`;
     badge.textContent = item.matchLabel;
+
+    const willDeleteWhole = item.isFullOverlap || options.actionType === 'delete_whole_object';
+    const actionTag = document.createElement('span');
+    actionTag.className = `dup-action-tag ${willDeleteWhole ? 'is-delete-all' : 'is-trim-seg'}`;
+    actionTag.textContent = willDeleteWhole
+      ? '✗ Xóa nguyên đối tượng'
+      : `✂ Cắt bỏ ${item.sharedSegments} đoạn đè · Giữ ${item.keptSegmentCount} đoạn`;
+
     const sub = document.createElement('span');
     sub.className = 'dup-reason-sub';
     sub.textContent = item.subText;
-    reasonWrap.append(badge, sub);
+    reasonWrap.append(badge, actionTag, sub);
     tdReason.appendChild(reasonWrap);
 
     const tdHost = document.createElement('td');
-    tdHost.appendChild(createDupObjectCell(item.hostIndex, 'keep'));
+    tdHost.appendChild(createDupObjectCell(item.hostIndex, 'keep', item.hostIndices || [item.hostIndex]));
 
     const tdSwap = document.createElement('td');
     tdSwap.className = 'dup-col-swap';
@@ -2177,7 +2412,7 @@ function renderDuplicateModal() {
     swapBtn.type = 'button';
     swapBtn.className = 'dup-swap-row-btn';
     swapBtn.textContent = '⇄ Đổi';
-    swapBtn.title = `Đổi giữ lại #${item.targetIndex + 1} và chuyển #${item.hostIndex + 1} sang danh sách xóa`;
+    swapBtn.title = `Đổi giữ lại #${item.targetIndex + 1} và chuyển #${item.hostIndex + 1} sang danh sách xử lý`;
     swapBtn.addEventListener('click', () => {
       swapDuplicatePair(item);
     });
@@ -2191,12 +2426,13 @@ function renderDuplicateModal() {
 }
 
 function swapDuplicatePair(item) {
+  if (item.targetIndex === item.hostIndex) return;
   const oldTarget = item.targetIndex;
   const oldHost = item.hostIndex;
   item.targetIndex = oldHost;
   item.hostIndex = oldTarget;
+  item.hostIndices = [oldTarget];
 
-  // Nếu có các nét khác cùng đang lấy oldHost làm bản gốc thì chuyển sang bản gốc mới là oldTarget
   for (const other of state.dupItems) {
     if (other !== item && other.hostIndex === oldHost) {
       other.hostIndex = oldTarget;
@@ -2209,24 +2445,15 @@ function swapDuplicatePair(item) {
 
 function swapAllDuplicatePairs() {
   if (!state.dupItems.length) return;
-  const swappedHosts = new Set();
-  for (const item of state.dupItems) {
-    if (swappedHosts.has(item.hostIndex)) continue;
-    const oldTarget = item.targetIndex;
-    const oldHost = item.hostIndex;
-    item.targetIndex = oldHost;
-    item.hostIndex = oldTarget;
-    for (const other of state.dupItems) {
-      if (other !== item && other.hostIndex === oldHost) {
-        other.hostIndex = oldTarget;
-      }
-    }
-    swappedHosts.add(oldTarget);
+  const currentPriority = els.dupPriority ? els.dupPriority.value : 'keep_first';
+  if (els.dupPriority) {
+    els.dupPriority.value = currentPriority === 'keep_last' ? 'keep_first' : 'keep_last';
   }
-  rebuildDuplicateMaps();
+  scanDuplicateGeometries();
   renderDuplicateModal();
   renderDetails();
-  showToast('Đã đảo chiều Giữ / Xóa', `Đã hoán đổi bản gốc giữ lại và bản xóa cho ${swappedHosts.size} nhóm trùng.`);
+  updateStats();
+  showToast('Đã đảo chiều Giữ / Xóa', 'Đã quét lại theo thứ tự ưu tiên ngược lại.');
 }
 
 function syncGroupsAfterIndividualMark(touchedKeys) {
@@ -2261,28 +2488,58 @@ function materializeGroupDeletesIfNeeded() {
 
 function applyDuplicateMarks(closeAfter = true) {
   if (!state.dupItems.length) {
-    notify('Hiện không có nét trùng / đè nhau nào trong danh sách để đánh dấu xóa.', 'Thông báo');
+    notify('Hiện không có nét trùng / đè nhau nào trong danh sách để xử lý.', 'Thông báo');
     return 0;
   }
   const selectedItems = state.dupItems.filter(item => item.selected);
   if (!selectedItems.length) {
-    notify('Vui lòng tích chọn ít nhất một nét bị trùng trong bảng để đánh dấu XÓA.', 'Chưa chọn nét cần xóa');
+    notify('Vui lòng tích chọn ít nhất một dòng trong bảng để xóa hoặc cắt đoạn đè.', 'Chưa chọn nét cần xử lý');
     return 0;
   }
 
+  const options = getDuplicateOptions();
   materializeGroupDeletesIfNeeded();
   const touchedKeys = new Set();
 
+  // Xóa trạng thái cắt cũ trước khi áp dụng mới
+  for (const pm of state.placemarks) {
+    pm.trimmedChains = null;
+    pm.trimmedRemovedSegments = 0;
+  }
+
+  let deletedWholeCount = 0;
+  let trimmedObjectCount = 0;
+  let trimmedSegmentCount = 0;
+
   for (const item of state.dupItems) {
     const targetPm = state.placemarks[item.targetIndex];
-    const hostPm = state.placemarks[item.hostIndex];
-    if (targetPm) {
-      targetPm.markedDelete = Boolean(item.selected);
-      touchedKeys.add(keyFor(targetPm.origType, targetPm.color, targetPm.landType));
+    if (!targetPm) continue;
+    touchedKeys.add(keyFor(targetPm.origType, targetPm.color, targetPm.landType));
+
+    if (!item.selected) {
+      targetPm.markedDelete = false;
+      targetPm.trimmedChains = null;
+      targetPm.trimmedRemovedSegments = 0;
+      continue;
     }
-    if (hostPm && item.selected) {
-      hostPm.markedDelete = false;
-      touchedKeys.add(keyFor(hostPm.origType, hostPm.color, hostPm.landType));
+
+    const shouldDeleteWhole =
+      item.isFullOverlap ||
+      options.actionType === 'delete_whole_object' ||
+      !item.keptChains ||
+      item.keptChains.length === 0;
+
+    if (shouldDeleteWhole) {
+      targetPm.markedDelete = true;
+      targetPm.trimmedChains = null;
+      targetPm.trimmedRemovedSegments = 0;
+      deletedWholeCount += 1;
+    } else {
+      targetPm.markedDelete = false;
+      targetPm.trimmedChains = item.keptChains;
+      targetPm.trimmedRemovedSegments = item.sharedSegments;
+      trimmedObjectCount += 1;
+      trimmedSegmentCount += item.sharedSegments;
     }
   }
 
@@ -2290,29 +2547,39 @@ function applyDuplicateMarks(closeAfter = true) {
   renderDetails();
   updateStats();
 
-  const count = selectedItems.length;
-  const hostCount = new Set(selectedItems.map(i => i.hostIndex)).size;
-  setCustomStatus(`Đã đánh dấu XÓA ${count.toLocaleString('en-US')} nét bị trùng / đè nhau (giữ lại ${hostCount.toLocaleString('en-US')} bản gốc).`);
-  showToast('Đã đánh dấu xóa nét trùng', `Sẽ xóa ${count.toLocaleString('en-US')} nét trùng · Giữ lại ${hostCount.toLocaleString('en-US')} nét gốc`);
+  const totalHandled = deletedWholeCount + trimmedObjectCount;
+  setCustomStatus(
+    `Đã xử lý ${totalHandled.toLocaleString('en-US')} đối tượng trùng/đè: Xóa hẳn ${deletedWholeCount.toLocaleString('en-US')} nét · Cắt bỏ ${trimmedSegmentCount.toLocaleString('en-US')} đoạn cạnh đè trên ${trimmedObjectCount.toLocaleString('en-US')} đối tượng.`
+  );
+  showToast(
+    'Đã lọc nét trùng & cắt đoạn đè',
+    `Xóa hẳn ${deletedWholeCount} nét · Cắt ${trimmedSegmentCount} đoạn đè trên ${trimmedObjectCount} nét`
+  );
 
   if (closeAfter) {
     closeDuplicateFilter();
     notify(
-      `Đã đánh dấu XÓA các nét bị trùng / đè lên nhau thành công!\n\n` +
-      `• Số nét trùng đã đánh dấu XÓA: ${count.toLocaleString('en-US')} đối tượng\n` +
-      `• Số bản gốc được giữ lại: ${hostCount.toLocaleString('en-US')} đối tượng\n` +
+      `Đã áp dụng lọc & loại bỏ toàn bộ nét bị trùng / đè lên nhau!\n\n` +
+      `• Xóa nguyên đối tượng (trùng/đè 100%): ${deletedWholeCount.toLocaleString('en-US')} đối tượng\n` +
+      `• Cắt bỏ đoạn cạnh bị đè (giữ đoạn độc lập): ${trimmedSegmentCount.toLocaleString('en-US')} đoạn trên ${trimmedObjectCount.toLocaleString('en-US')} đối tượng\n` +
+      `• Sai số áp dụng: ${options.toleranceMeters} mét\n` +
       `• Dọn đỉnh trùng nội bộ (A→A): ${els.dupCleanInternal?.checked ? 'Đang bật' : 'Tắt'}\n\n` +
-      `Bạn có thể kiểm tra lại trên bảng Chi tiết hoặc bấm "Lưu thành tệp KML mới…" / "Áp dụng & Ghi đè file KML" để xuất file.`,
-      'Đã lọc & đánh dấu XÓA nét trùng'
+      `Bây giờ bạn hãy bấm "Áp dụng & Ghi đè file KML" hoặc "Lưu thành tệp KML mới…" để tải về tệp KML đã sạch 100% nét đè.`,
+      'Đã lọc sạch nét trùng & đoạn đè'
     );
   }
-  return count;
+  return totalHandled;
 }
 
 function unmarkAllDuplicates() {
-  if (!state.dupItems.length) return;
   materializeGroupDeletesIfNeeded();
   const touchedKeys = new Set();
+  for (const pm of state.placemarks) {
+    if (pm.trimmedChains) {
+      pm.trimmedChains = null;
+      pm.trimmedRemovedSegments = 0;
+    }
+  }
   for (const item of state.dupItems) {
     const targetPm = state.placemarks[item.targetIndex];
     if (targetPm) {
@@ -2323,8 +2590,8 @@ function unmarkAllDuplicates() {
   syncGroupsAfterIndividualMark(touchedKeys);
   renderDetails();
   updateStats();
-  setCustomStatus('Đã hủy đánh dấu xóa cho tất cả các nét trùng / đè nhau.');
-  showToast('Đã bỏ đánh dấu xóa', 'Các nét trùng đã được đặt lại trạng thái Giữ lại.');
+  setCustomStatus('Đã hủy toàn bộ đánh dấu xóa và cắt đoạn trùng.');
+  showToast('Đã khôi phục nét trùng', 'Các nét trùng và đoạn cắt đã được trả về nguyên trạng.');
 }
 
 function openDuplicateFilter() {
@@ -2511,6 +2778,7 @@ function saveKml(overwrite, options = {}) {
   const toDelete = new Set();
   state.placemarks.forEach((pm, index) => { if (isPlacemarkDeleted(pm, ruleMap)) toDelete.add(index); });
   const totalDeleted = toDelete.size;
+  const trimmedStats = totalTrimmedStats(ruleMap);
   const remain = state.placemarks.length - totalDeleted;
   const saveName = overwrite
     ? state.fileName
@@ -2520,8 +2788,11 @@ function saveKml(overwrite, options = {}) {
 
   if (totalDeleted === state.placemarks.length) {
     if (!window.confirm('Bạn đang chọn XÓA TOÀN BỘ tất cả đối tượng trong file!\nBạn có chắc chắn muốn xóa hết không?')) return;
-  } else if (totalDeleted > 0) {
-    const message = `XÁC NHẬN LƯU & XÓA ĐỐI TƯỢNG:\n\n• Sẽ XÓA VĨNH VIỄN: ${totalDeleted.toLocaleString('en-US')} đối tượng\n• Số đối tượng còn lại: ${remain.toLocaleString('en-US')} đối tượng\n• Tải xuống: ${saveName}\n\nBạn có chắc chắn muốn tiến hành lưu không?`;
+  } else if (totalDeleted > 0 || trimmedStats.objects > 0) {
+    const trimLine = trimmedStats.objects > 0
+      ? `\n• Cắt bỏ đoạn cạnh bị đè: ${trimmedStats.segments.toLocaleString('en-US')} đoạn (trên ${trimmedStats.objects.toLocaleString('en-US')} đối tượng)`
+      : '';
+    const message = `XÁC NHẬN LƯU & XỬ LÝ NÉT TRÙNG / XÓA:\n\n• Sẽ XÓA VĨNH VIỄN: ${totalDeleted.toLocaleString('en-US')} đối tượng${trimLine}\n• Số đối tượng gốc còn lại: ${remain.toLocaleString('en-US')} đối tượng\n• Tải xuống: ${saveName}\n\nBạn có chắc chắn muốn tiến hành lưu không?`;
     if (!window.confirm(message)) return;
   }
 
@@ -2533,6 +2804,10 @@ function saveKml(overwrite, options = {}) {
       if (freshElements.length !== state.placemarks.length) throw new Error('Không khớp số lượng Placemark khi chuẩn bị lưu.');
       let totalConverted = 0;
       let deletedActual = 0;
+      let trimmedObjActual = 0;
+      let trimmedSegActual = 0;
+      let splitCreatedCount = 0;
+
       for (let index = 0; index < state.placemarks.length; index += 1) {
         const pmInfo = state.placemarks[index];
         const element = freshElements[index];
@@ -2541,14 +2816,42 @@ function saveKml(overwrite, options = {}) {
           continue;
         }
         const rule = ruleMap.get(keyFor(pmInfo.origType, pmInfo.color, pmInfo.landType));
-        let finalGeom = pmInfo.origType;
+        const hasTrimmedChains = Array.isArray(pmInfo.trimmedChains) && pmInfo.trimmedChains.length > 0;
+        let finalGeom = hasTrimmedChains ? 'LineString' : pmInfo.origType;
+
         if (rule && !rule.locked) {
+          const targetGeom = hasTrimmedChains ? 'LineString' : rule.targetGeom;
           updateExtendedData(element, rule.targetColor, rule.targetLt);
-          totalConverted += updateGeometry(pmInfo, element, rule.targetGeom);
-          updateStyle(element, rule.targetGeom, rule.targetColor);
-          finalGeom = rule.targetGeom;
+          totalConverted += updateGeometry(pmInfo, element, targetGeom);
+          updateStyle(element, targetGeom, rule.targetColor);
+          finalGeom = targetGeom;
+        } else if (hasTrimmedChains && pmInfo.origType === 'Polygon') {
+          updateGeometry(pmInfo, element, 'LineString');
+          updateStyle(element, 'LineString', pmInfo.color);
+          finalGeom = 'LineString';
         }
-        if (els.dupCleanInternal?.checked) {
+
+        if (hasTrimmedChains) {
+          const coordEl = descendant(element, 'coordinates');
+          if (coordEl) {
+            coordEl.textContent = pmInfo.trimmedChains[0];
+          }
+          trimmedObjActual += 1;
+          trimmedSegActual += pmInfo.trimmedRemovedSegments || 0;
+
+          if (pmInfo.trimmedChains.length > 1 && element.parentNode) {
+            let refNode = element.nextSibling;
+            for (let cIdx = 1; cIdx < pmInfo.trimmedChains.length; cIdx += 1) {
+              const clone = element.cloneNode(true);
+              const cloneCoord = descendant(clone, 'coordinates');
+              if (cloneCoord) {
+                cloneCoord.textContent = pmInfo.trimmedChains[cIdx];
+              }
+              element.parentNode.insertBefore(clone, refNode);
+              splitCreatedCount += 1;
+            }
+          }
+        } else if (els.dupCleanInternal?.checked) {
           const coordEl = descendant(element, 'coordinates');
           if (coordEl && coordEl.textContent) {
             const dupOpts = getDuplicateOptions();
@@ -2570,17 +2873,21 @@ function saveKml(overwrite, options = {}) {
         }
       }
 
-      if (remain <= 500) {
+      const finalOutputCount = remain + splitCreatedCount;
+      if (finalOutputCount <= 500) {
         try { indentXml(doc.documentElement); } catch (_) { /* bỏ qua như bản gốc */ }
       }
       const output = serializeDocument(doc);
       const finalSaveName = ensureKmlFileName(saveName);
       downloadText(finalSaveName, output);
       hideBusy();
+      const trimReportLine = trimmedObjActual > 0
+        ? `\n• Đã cắt bỏ đoạn cạnh bị đè: ${trimmedSegActual.toLocaleString('en-US')} đoạn (trên ${trimmedObjActual.toLocaleString('en-US')} đối tượng)`
+        : '';
       const xyzLine = applyXyz
         ? `\n• Dịch chuyển XYZ: X ${formatSignedNumber(xyzCfg.dx)} (${xyzCfg.unit}), Y ${formatSignedNumber(xyzCfg.dy)} (${xyzCfg.unit}), Z ${formatSignedNumber(xyzCfg.dz)} mét (${shiftedVertices.toLocaleString('en-US')} đỉnh)`
         : '';
-      notify(`Đã xử lý xong file KML.\n\n• Đã XÓA: ${deletedActual.toLocaleString('en-US')} đối tượng theo thuộc tính\n• Đã chuyển đổi / cập nhật: ${totalConverted.toLocaleString('en-US')} đối tượng\n• Còn lại trong file: ${remain.toLocaleString('en-US')} đối tượng${xyzLine}\n• Tải xuống: ${finalSaveName}`, 'Thành công');
+      notify(`Đã xử lý xong file KML.\n\n• Đã XÓA nguyên đối tượng: ${deletedActual.toLocaleString('en-US')} đối tượng${trimReportLine}\n• Đã chuyển đổi / cập nhật: ${totalConverted.toLocaleString('en-US')} đối tượng\n• Tổng đối tượng trong file xuất: ${finalOutputCount.toLocaleString('en-US')} đối tượng${xyzLine}\n• Tải xuống: ${finalSaveName}`, 'Thành công');
       setStatus('Đã lưu file KML thành công.');
     } catch (error) {
       hideBusy();
@@ -2808,7 +3115,7 @@ function wireEvents() {
       if (event.target === els.duplicateDialog) closeDuplicateFilter();
     });
   }
-  [els.dupMode, els.dupScope, els.dupTolerance, els.dupPriority, els.dupSameLand, els.dupIgnoreZ].forEach(ctrl => {
+  [els.dupMode, els.dupActionType, els.dupScope, els.dupTolerance, els.dupPriority, els.dupSameLand, els.dupIgnoreZ].forEach(ctrl => {
     if (!ctrl) return;
     ctrl.addEventListener('change', () => {
       scanDuplicateGeometries();

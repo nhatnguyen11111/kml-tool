@@ -2526,6 +2526,38 @@ tbody tr:last-child td {
   font-weight: 500;
 }
 
+.dup-dual-select {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.status-badge.is-trimmed {
+  background: #eef2ff;
+  border: 1px solid #c7d2fe;
+  color: #3730a3;
+}
+
+.dup-action-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.dup-action-tag.is-delete-all {
+  background: #ffe4e6;
+  color: #be123c;
+}
+
+.dup-action-tag.is-trim-seg {
+  background: #eef2ff;
+  color: #3730a3;
+}
+
 .dup-options-bar {
   display: flex;
   align-items: center;
