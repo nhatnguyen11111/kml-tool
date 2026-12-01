@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chuyển Đổi Đường / Vùng &amp; Xóa Thuộc Tính KML</title>
-  <link rel="stylesheet" href="styles.css?v=15">
+  <link rel="stylesheet" href="styles.css?v=16">
 </head>
 <body>
   <main class="app-shell">
@@ -158,6 +158,11 @@
               </svg>
               <span>Đảo kiểu (Đường ↔ Vùng)</span>
             </button>
+            <select id="line-to-poly-mode" class="geom-mode-select" title="Cách xử lý đường hở và nét 2 điểm khi chuyển Đường sang Vùng">
+              <option value="safe_closed_only" selected>Đường → Vùng: An toàn (Giữ đường hở &amp; nét 2 điểm)</option>
+              <option value="polygonize_network">Đường → Vùng: Tự ghép mạng lưới đường (Polygonize)</option>
+              <option value="force_close_open">Đường → Vùng: Ép khép đường hở ≥ 3đ (Giữ nét 2 điểm)</option>
+            </select>
           </div>
 
           <span class="separator"></span>
@@ -781,7 +786,7 @@
             <span>So sánh mặt phẳng <strong>X, Y</strong> (Bỏ qua độ cao Z)</span>
           </label>
           <label class="dup-checkbox-label">
-            <input type="checkbox" id="dup-clean-internal" checked>
+            <input type="checkbox" id="dup-clean-internal">
             <span>Tự động dọn <strong>đỉnh trùng liên tiếp (A→A) &amp; gai gập đè (A→B→A)</strong> khi lưu file</span>
           </label>
           <button type="button" id="dup-rescan-btn" class="dup-rescan-btn">
@@ -892,6 +897,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=15"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>

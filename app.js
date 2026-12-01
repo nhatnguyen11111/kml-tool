@@ -143,7 +143,8 @@ const els = {
   dupCheckAll: $('#dup-check-all'),
   dupTableBody: $('#dup-table-body'),
   dupInternalNote: $('#dup-internal-note'),
-  dupApplyMarkLabel: $('#dup-apply-mark-label')
+  dupApplyMarkLabel: $('#dup-apply-mark-label'),
+  lineToPolyMode: $('#line-to-poly-mode')
 };
 
 function keyFor(type, color, landType) {
@@ -421,7 +422,8 @@ function parseKml(text, fileName) {
     landType = landType.trim().toUpperCase();
     const pmInfo = {
       element: pm, name, origType, color, landType, rawCoords, coordsCount,
-      altitudeMode, extData, markedDelete: false
+      altitudeMode, extData, markedDelete: false,
+      lineAnalysis: origType === 'LineString' ? analyzeLineStringGeometry(rawCoords) : null
     };
     placemarks.push(pmInfo);
     const key = keyFor(origType, color, landType);
@@ -610,7 +612,34 @@ function renderGroups() {
     original.appendChild(origWrap);
 
     const count = document.createElement('td');
-    count.innerHTML = `<span class="count-pill">${group.count.toLocaleString('en-US')}</span>`;
+    const countWrap = document.createElement('div');
+    countWrap.className = 'group-count-wrap';
+    countWrap.innerHTML = `<span class="count-pill">${group.count.toLocaleString('en-US')}</span>`;
+    if (group.orig_type === 'LineString') {
+      const key = keyFor(group.orig_type, group.color, group.land_type);
+      let closedCnt = 0;
+      let openCnt = 0;
+      let twoPtCnt = 0;
+      for (const pm of state.placemarks) {
+        if (keyFor(pm.origType, pm.color, pm.landType) !== key) continue;
+        const kind = pm.lineAnalysis?.kind;
+        if (kind === 'closed_ring') closedCnt += 1;
+        else if (kind === 'open_polyline') openCnt += 1;
+        else twoPtCnt += 1;
+      }
+      if (openCnt > 0 || twoPtCnt > 0) {
+        const parts = [];
+        if (closedCnt > 0) parts.push(`${closedCnt} kín`);
+        if (openCnt > 0) parts.push(`${openCnt} hở`);
+        if (twoPtCnt > 0) parts.push(`${twoPtCnt} nét 2đ`);
+        const breakdown = document.createElement('span');
+        breakdown.className = 'group-line-breakdown';
+        breakdown.textContent = parts.join(' · ');
+        breakdown.title = `${closedCnt} đường khép kín, ${openCnt} đường hở, ${twoPtCnt} nét 2 điểm/thẳng hàng`;
+        countWrap.appendChild(breakdown);
+      }
+    }
+    count.appendChild(countWrap);
 
     const originalColor = document.createElement('td');
     const swatch = document.createElement('span');
@@ -784,6 +813,23 @@ function renderDetails() {
 
     const cPts = document.createElement('td');
     cPts.textContent = `${pm.coordsCount} điểm`;
+    if (pm.origType === 'LineString' && pm.lineAnalysis) {
+      const kTag = document.createElement('span');
+      if (pm.lineAnalysis.kind === 'closed_ring') {
+        kTag.className = 'line-kind-tag is-closed';
+        kTag.textContent = 'Kín';
+        kTag.title = 'Đường khép kín — chuyển sang Vùng hợp lệ';
+      } else if (pm.lineAnalysis.kind === 'open_polyline') {
+        kTag.className = 'line-kind-tag is-open';
+        kTag.textContent = 'Hở';
+        kTag.title = `Đường hở (khoảng hở đầu–cuối ${pm.lineAnalysis.gapM.toFixed(1)} m)`;
+      } else {
+        kTag.className = 'line-kind-tag is-two-pt';
+        kTag.textContent = 'Thẳng';
+        kTag.title = 'Nét 2 điểm hoặc thẳng hàng (0 m²) — tự động giữ nguyên dạng Đường';
+      }
+      cPts.appendChild(kTag);
+    }
 
     const cStatus = document.createElement('td');
     cStatus.appendChild(createStatusBadge(deleted, trimmedCount));
@@ -2667,10 +2713,82 @@ function updateExtendedData(pmElement, targetColor, targetLandType) {
   landValue.textContent = targetLandType.toUpperCase();
 }
 
-function updateGeometry(pmInfo, pm, targetGeom) {
+function getLineToPolyMode() {
+  return els.lineToPolyMode ? els.lineToPolyMode.value : 'safe_closed_only';
+}
+
+function analyzeLineStringGeometry(rawCoords) {
+  const tokens = String(rawCoords || '').trim().split(/\s+/).filter(Boolean);
+  if (tokens.length < 2) {
+    return { kind: 'invalid_polygon', uniqueVertexCount: tokens.length, areaM2: 0, gapM: 0 };
+  }
+  const R = 6378137.0;
+  let lon0 = null;
+  let lat0 = null;
+  let degToMeterX = 111319.49;
+  let degToMeterY = 111319.49;
+  const pts = [];
+
+  for (const token of tokens) {
+    const parts = token.split(',');
+    if (parts.length < 2) continue;
+    const lon = parseStrictFloat(parts[0]);
+    const lat = parseStrictFloat(parts[1]);
+    if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+    if (lon0 === null) {
+      lon0 = lon;
+      lat0 = lat;
+      const cosLat0 = Math.max(0.01, Math.cos((lat0 * Math.PI) / 180));
+      degToMeterX = (Math.PI / 180) * R * cosLat0;
+      degToMeterY = (Math.PI / 180) * R;
+    }
+    const mx = (lon - lon0) * degToMeterX;
+    const my = (lat - lat0) * degToMeterY;
+    if (!pts.length || Math.hypot(mx - pts[pts.length - 1].mx, my - pts[pts.length - 1].my) > 1e-4) {
+      pts.push({ mx, my, token });
+    }
+  }
+
+  if (pts.length < 2) {
+    return { kind: 'invalid_polygon', uniqueVertexCount: pts.length, areaM2: 0, gapM: 0 };
+  }
+
+  const gapM = Math.hypot(pts[0].mx - pts[pts.length - 1].mx, pts[0].my - pts[pts.length - 1].my);
+  const hasClosing = pts.length >= 3 && gapM <= 0.05;
+  const ring = hasClosing ? pts.slice(0, -1) : pts;
+
+  let areaSum = 0;
+  if (ring.length >= 3) {
+    for (let i = 0; i < ring.length; i += 1) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      areaSum += a.mx * b.my - b.mx * a.my;
+    }
+  }
+  const areaM2 = Math.abs(areaSum) * 0.5;
+
+  if (ring.length < 3 || areaM2 < 0.05) {
+    return { kind: 'invalid_polygon', uniqueVertexCount: ring.length, areaM2, gapM };
+  }
+  if (gapM <= 1.0) {
+    return { kind: 'closed_ring', uniqueVertexCount: ring.length, areaM2, gapM };
+  }
+  return { kind: 'open_polyline', uniqueVertexCount: ring.length, areaM2, gapM };
+}
+
+function updateGeometry(pmInfo, pm, targetGeom, lineToPolyMode = 'safe_closed_only') {
   const points = pmInfo.rawCoords.trim() ? pmInfo.rawCoords.trim().split(/\s+/) : [];
   const altitude = pmInfo.altitudeMode;
   if (targetGeom === 'Polygon' && pmInfo.origType === 'LineString') {
+    const analysis = pmInfo.lineAnalysis || analyzeLineStringGeometry(pmInfo.rawCoords);
+    // Tuyệt đối không biến nét 2 điểm hoặc nét thẳng 0 m² thành Polygon vì phần mềm 3D sẽ xóa bỏ Vùng không hợp lệ
+    if (analysis.kind === 'invalid_polygon') {
+      return { converted: 0, actualGeom: 'LineString', skippedReason: 'invalid_polygon' };
+    }
+    // Ở chế độ an toàn, không tự nối chéo đường hở thành tam giác/đa giác sai hình
+    if (analysis.kind === 'open_polyline' && lineToPolyMode === 'safe_closed_only') {
+      return { converted: 0, actualGeom: 'LineString', skippedReason: 'open_polyline' };
+    }
     if (points.length && points[0] !== points[points.length - 1]) points.push(points[0]);
     const line = directChild(pm, 'LineString');
     if (line) line.remove();
@@ -2683,7 +2801,7 @@ function updateGeometry(pmInfo, pm, targetGeom) {
     const ring = appendNsElement(outer, 'LinearRing');
     const coords = appendNsElement(ring, 'coordinates');
     coords.textContent = points.join(' ');
-    return 1;
+    return { converted: 1, actualGeom: 'Polygon', skippedReason: null };
   }
   if (targetGeom === 'LineString' && pmInfo.origType === 'Polygon') {
     const polygon = directChild(pm, 'Polygon');
@@ -2695,9 +2813,357 @@ function updateGeometry(pmInfo, pm, targetGeom) {
     }
     const coords = appendNsElement(line, 'coordinates');
     coords.textContent = pmInfo.rawCoords;
-    return 1;
+    return { converted: 1, actualGeom: 'LineString', skippedReason: null };
   }
-  return 0;
+  return { converted: 0, actualGeom: pmInfo.origType, skippedReason: null };
+}
+
+/**
+ * Tái tạo Vùng khép kín từ mạng lưới đường giao nhau (Planar Face Extraction / Polygonize).
+ * Tự bắt điểm chữ T, cắt tại giao điểm, trích xuất toàn bộ các thửa khép kín thực sự,
+ * đồng thời giữ lại nguyên vẹn mọi nét nhánh cụt không khép kín dạng LineString.
+ */
+function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.25) {
+  if (!sourceItems.length) return { polygons: [], danglingLines: [] };
+
+  const R = 6378137.0;
+  let lon0 = null;
+  let lat0 = null;
+  let degToMeterX = 111319.49;
+  let degToMeterY = 111319.49;
+
+  for (const item of sourceItems) {
+    const first = String(item.pmInfo.rawCoords || '').trim().split(/\s+/)[0];
+    if (!first) continue;
+    const parts = first.split(',');
+    const lon = parts.length >= 2 ? parseStrictFloat(parts[0]) : NaN;
+    const lat = parts.length >= 2 ? parseStrictFloat(parts[1]) : NaN;
+    if (Number.isFinite(lon) && Number.isFinite(lat)) {
+      lon0 = lon;
+      lat0 = lat;
+      const cosLat0 = Math.max(0.01, Math.cos((lat0 * Math.PI) / 180));
+      degToMeterX = (Math.PI / 180) * R * cosLat0;
+      degToMeterY = (Math.PI / 180) * R;
+      break;
+    }
+  }
+  if (lon0 === null) return { polygons: [], danglingLines: [] };
+
+  const rawSegments = [];
+  for (let sIdx = 0; sIdx < sourceItems.length; sIdx += 1) {
+    const item = sourceItems[sIdx];
+    const tokens = String(item.pmInfo.rawCoords || '').trim().split(/\s+/).filter(Boolean);
+    const pts = [];
+    for (const token of tokens) {
+      const parts = token.split(',');
+      if (parts.length < 2) continue;
+      const lon = parseStrictFloat(parts[0]);
+      const lat = parseStrictFloat(parts[1]);
+      if (!Number.isFinite(lon) || !Number.isFinite(lat)) continue;
+      const z = parts.length >= 3 ? parseStrictFloat(parts[2]) : 0;
+      const mx = (lon - lon0) * degToMeterX;
+      const my = (lat - lat0) * degToMeterY;
+      if (!pts.length || Math.hypot(mx - pts[pts.length - 1].mx, my - pts[pts.length - 1].my) > 1e-4) {
+        pts.push({ lon, lat, z: Number.isFinite(z) ? z : 0, mx, my, hasZ: parts.length >= 3, token });
+      }
+    }
+    if (pts.length < 2) continue;
+    if (item.pmInfo.origType === 'Polygon' && Math.hypot(pts[0].mx - pts[pts.length - 1].mx, pts[0].my - pts[pts.length - 1].my) > 1e-3) {
+      pts.push(pts[0]);
+    }
+    for (let i = 0; i < pts.length - 1; i += 1) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const len = Math.hypot(b.mx - a.mx, b.my - a.my);
+      if (len <= 1e-4) continue;
+      rawSegments.push({
+        a, b, len,
+        ux: (b.mx - a.mx) / len,
+        uy: (b.my - a.my) / len,
+        minX: Math.min(a.mx, b.mx),
+        minY: Math.min(a.my, b.my),
+        maxX: Math.max(a.mx, b.mx),
+        maxY: Math.max(a.my, b.my),
+        sourceIdx: sIdx,
+        splits: [0, 1]
+      });
+    }
+  }
+
+  if (!rawSegments.length) return { polygons: [], danglingLines: [] };
+
+  // 1. Thu thập tất cả các điểm đầu mút để bắt giao điểm chữ T (T-junctions)
+  const endpoints = [];
+  for (const seg of rawSegments) {
+    endpoints.push(seg.a, seg.b);
+  }
+
+  for (const seg of rawSegments) {
+    for (const pt of endpoints) {
+      if (pt.mx < seg.minX - snapTol || pt.mx > seg.maxX + snapTol || pt.my < seg.minY - snapTol || pt.my > seg.maxY + snapTol) {
+        continue;
+      }
+      const dx = pt.mx - seg.a.mx;
+      const dy = pt.my - seg.a.my;
+      const tProj = dx * seg.ux + dy * seg.uy;
+      if (tProj <= snapTol || tProj >= seg.len - snapTol) continue;
+      const perp = Math.abs(-dx * seg.uy + dy * seg.ux);
+      if (perp <= snapTol) {
+        seg.splits.push(tProj / seg.len);
+      }
+    }
+  }
+
+  // 2. Tìm tất cả các giao điểm cắt chéo giữa 2 đoạn thẳng
+  for (let i = 0; i < rawSegments.length; i += 1) {
+    const s1 = rawSegments[i];
+    for (let j = i + 1; j < rawSegments.length; j += 1) {
+      const s2 = rawSegments[j];
+      if (s2.maxX < s1.minX - snapTol || s2.minX > s1.maxX + snapTol || s2.maxY < s1.minY - snapTol || s2.minY > s1.maxY + snapTol) {
+        continue;
+      }
+      const dx1 = s1.b.mx - s1.a.mx;
+      const dy1 = s1.b.my - s1.a.my;
+      const dx2 = s2.b.mx - s2.a.mx;
+      const dy2 = s2.b.my - s2.a.my;
+      const denom = dx1 * dy2 - dy1 * dx2;
+      if (Math.abs(denom) <= 1e-8) continue;
+
+      const qpx = s2.a.mx - s1.a.mx;
+      const qpy = s2.a.my - s1.a.my;
+      const t = (qpx * dy2 - qpy * dx2) / denom;
+      const u = (qpx * dy1 - qpy * dx1) / denom;
+
+      const tTol = snapTol / Math.max(s1.len, 1e-3);
+      const uTol = snapTol / Math.max(s2.len, 1e-3);
+      if (t >= -tTol && t <= 1 + tTol && u >= -uTol && u <= 1 + uTol) {
+        const tc = Math.max(0, Math.min(1, t));
+        const uc = Math.max(0, Math.min(1, u));
+        if (tc > 1e-5 && tc < 1 - 1e-5) s1.splits.push(tc);
+        if (uc > 1e-5 && uc < 1 - 1e-5) s2.splits.push(uc);
+      }
+    }
+  }
+
+  // 3. Hàn cụm đỉnh trong phạm vi snapTol để tạo đồ thị phẳng sạch
+  const nodes = [];
+  function getOrCreateNode(pt) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (Math.hypot(nodes[i].mx - pt.mx, nodes[i].my - pt.my) <= snapTol) {
+        return i;
+      }
+    }
+    const id = nodes.length;
+    nodes.push({ id, mx: pt.mx, my: pt.my, lon: pt.lon, lat: pt.lat, z: pt.z, hasZ: pt.hasZ, token: pt.token });
+    return id;
+  }
+
+  function interpRawPoint(seg, r) {
+    if (r <= 1e-5) return seg.a;
+    if (r >= 1 - 1e-5) return seg.b;
+    const lon = seg.a.lon + r * (seg.b.lon - seg.a.lon);
+    const lat = seg.a.lat + r * (seg.b.lat - seg.a.lat);
+    const z = seg.a.z + r * (seg.b.z - seg.a.z);
+    const mx = seg.a.mx + r * (seg.b.mx - seg.a.mx);
+    const my = seg.a.my + r * (seg.b.my - seg.a.my);
+    const hasZ = seg.a.hasZ || seg.b.hasZ;
+    const token = hasZ
+      ? `${lon.toFixed(10)},${lat.toFixed(10)},${z.toFixed(3)}`
+      : `${lon.toFixed(10)},${lat.toFixed(10)}`;
+    return { lon, lat, z, mx, my, hasZ, token };
+  }
+
+  const edgeMap = new Map();
+  for (const seg of rawSegments) {
+    seg.splits.sort((a, b) => a - b);
+    const uniqSplits = [0];
+    for (const r of seg.splits) {
+      const clamped = Math.max(0, Math.min(1, r));
+      if (clamped - uniqSplits[uniqSplits.length - 1] > 1e-4 / Math.max(seg.len, 1)) {
+        uniqSplits.push(clamped);
+      }
+    }
+    if (1 - uniqSplits[uniqSplits.length - 1] > 1e-5) uniqSplits.push(1);
+    else uniqSplits[uniqSplits.length - 1] = 1;
+
+    for (let k = 0; k < uniqSplits.length - 1; k += 1) {
+      const p0 = interpRawPoint(seg, uniqSplits[k]);
+      const p1 = interpRawPoint(seg, uniqSplits[k + 1]);
+      const u = getOrCreateNode(p0);
+      const v = getOrCreateNode(p1);
+      if (u === v) continue;
+      const a = Math.min(u, v);
+      const b = Math.max(u, v);
+      const key = `${a}:${b}`;
+      let edge = edgeMap.get(key);
+      if (!edge) {
+        const len = Math.hypot(nodes[b].mx - nodes[a].mx, nodes[b].my - nodes[a].my);
+        edge = { a, b, len, sources: new Set(), active: true };
+        edgeMap.set(key, edge);
+      }
+      edge.sources.add(seg.sourceIdx);
+    }
+  }
+
+  // 4. Tỉa các nhánh cụt (đỉnh bậc 1) để giữ lại nguyên vẹn dạng LineString
+  const adjSet = Array.from({ length: nodes.length }, () => new Set());
+  for (const edge of edgeMap.values()) {
+    adjSet[edge.a].add(edge.b);
+    adjSet[edge.b].add(edge.a);
+  }
+
+  const danglingEdges = [];
+  const queue = [];
+  for (let i = 0; i < nodes.length; i += 1) {
+    if (adjSet[i].size === 1) queue.push(i);
+  }
+  while (queue.length) {
+    const u = queue.pop();
+    if (adjSet[u].size !== 1) continue;
+    const v = Array.from(adjSet[u])[0];
+    adjSet[u].delete(v);
+    adjSet[v].delete(u);
+    const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
+    const edge = edgeMap.get(key);
+    if (edge && edge.active) {
+      edge.active = false;
+      danglingEdges.push(edge);
+    }
+    if (adjSet[v].size === 1) queue.push(v);
+  }
+
+  // 5. Duyệt mặt phẳng tối tiểu theo luật rẽ trái (Half-Edge CCW Face Extraction)
+  const adjSorted = Array.from({ length: nodes.length }, (_, u) => {
+    const neighbors = Array.from(adjSet[u]);
+    neighbors.sort((w1, w2) => {
+      const ang1 = Math.atan2(nodes[w1].my - nodes[u].my, nodes[w1].mx - nodes[u].mx);
+      const ang2 = Math.atan2(nodes[w2].my - nodes[u].my, nodes[w2].mx - nodes[u].mx);
+      return ang1 - ang2;
+    });
+    return neighbors;
+  });
+
+  const visitedHalf = new Set();
+  const polygons = [];
+
+  for (let u = 0; u < nodes.length; u += 1) {
+    for (const v of adjSorted[u]) {
+      const startKey = `${u}->${v}`;
+      if (visitedHalf.has(startKey)) continue;
+
+      const cycle = [];
+      let curr = u;
+      let next = v;
+      let steps = 0;
+      const maxSteps = edgeMap.size * 2 + 10;
+
+      while (steps < maxSteps) {
+        const hk = `${curr}->${next}`;
+        if (visitedHalf.has(hk)) break;
+        visitedHalf.add(hk);
+        cycle.push(curr);
+
+        const nbrs = adjSorted[next];
+        if (!nbrs.length) { cycle.length = 0; break; }
+        const idxRev = nbrs.indexOf(curr);
+        if (idxRev === -1) { cycle.length = 0; break; }
+        const after = nbrs[(idxRev - 1 + nbrs.length) % nbrs.length];
+        curr = next;
+        next = after;
+        steps += 1;
+        if (curr === u && next === v) break;
+      }
+
+      if (cycle.length < 3 || curr !== u || next !== v) continue;
+
+      let signedArea = 0;
+      let facePerimeter = 0;
+      const sourceWeights = new Map();
+      for (let i = 0; i < cycle.length; i += 1) {
+        const nA = nodes[cycle[i]];
+        const nB = nodes[cycle[(i + 1) % cycle.length]];
+        signedArea += nA.mx * nB.my - nB.mx * nA.my;
+        const segLen = Math.hypot(nB.mx - nA.mx, nB.my - nA.my);
+        facePerimeter += segLen;
+        const ek = `${Math.min(nA.id, nB.id)}:${Math.max(nA.id, nB.id)}`;
+        const edge = edgeMap.get(ek);
+        if (edge) {
+          for (const sIdx of edge.sources) {
+            sourceWeights.set(sIdx, (sourceWeights.get(sIdx) || 0) + edge.len);
+          }
+        }
+      }
+      signedArea *= 0.5;
+      // Chỉ lấy mặt trong quay ngược chiều kim đồng hồ, bỏ mặt bao ngoài (diện tích âm) và bỏ khe hẹp siêu mảnh giữa 2 nét gần song song
+      const avgWidth = facePerimeter > 0 ? (2 * signedArea) / facePerimeter : 0;
+      if (signedArea <= 0.1 || avgWidth < snapTol * 0.8) continue;
+
+      let bestSourceIdx = 0;
+      let bestWeight = -1;
+      for (const [sIdx, w] of sourceWeights.entries()) {
+        if (w > bestWeight) {
+          bestWeight = w;
+          bestSourceIdx = sIdx;
+        }
+      }
+
+      const ringTokens = cycle.map(id => nodes[id].token);
+      ringTokens.push(nodes[cycle[0]].token);
+      polygons.push({
+        coordsText: ringTokens.join(' '),
+        areaM2: signedArea,
+        sourceIdx: bestSourceIdx
+      });
+    }
+  }
+
+  // Ghép các đoạn nhánh cụt nối tiếp nhau thành LineString liền mạch để không mất nét vẽ
+  const danglingLines = [];
+  if (danglingEdges.length) {
+    const dAdj = new Map();
+    const unused = new Set();
+    for (let i = 0; i < danglingEdges.length; i += 1) {
+      const e = danglingEdges[i];
+      unused.add(i);
+      if (!dAdj.has(e.a)) dAdj.set(e.a, []);
+      if (!dAdj.has(e.b)) dAdj.set(e.b, []);
+      dAdj.get(e.a).push({ edgeIdx: i, to: e.b });
+      dAdj.get(e.b).push({ edgeIdx: i, to: e.a });
+    }
+    const buildChainFrom = (startNode) => {
+      const path = [startNode];
+      let curr = startNode;
+      let firstSource = 0;
+      let pickedAny = false;
+      while (true) {
+        const list = dAdj.get(curr) || [];
+        const nextLink = list.find(item => unused.has(item.edgeIdx));
+        if (!nextLink) break;
+        unused.delete(nextLink.edgeIdx);
+        if (!pickedAny) {
+          firstSource = Array.from(danglingEdges[nextLink.edgeIdx].sources)[0] ?? 0;
+          pickedAny = true;
+        }
+        curr = nextLink.to;
+        path.push(curr);
+      }
+      if (path.length >= 2) {
+        danglingLines.push({
+          coordsText: path.map(id => nodes[id].token).join(' '),
+          sourceIdx: firstSource
+        });
+      }
+    };
+    for (const [nodeId, list] of dAdj.entries()) {
+      if (list.length === 1) buildChainFrom(nodeId);
+    }
+    for (const edgeIdx of Array.from(unused)) {
+      if (!unused.has(edgeIdx)) continue;
+      buildChainFrom(danglingEdges[edgeIdx].a);
+    }
+  }
+
+  return { polygons, danglingLines };
 }
 
 function updateStyle(pm, targetGeom, targetColor) {
@@ -2807,8 +3273,107 @@ function saveKml(overwrite, options = {}) {
       let trimmedObjActual = 0;
       let trimmedSegActual = 0;
       let splitCreatedCount = 0;
+      let keptOpenLines = 0;
+      let keptTwoPtLines = 0;
+      let polygonizedCount = 0;
+      let polygonizedDanglingCount = 0;
+      const lineToPolyMode = getLineToPolyMode();
+
+      // Nếu chọn chế độ Tự ghép mạng lưới đường giao nhau (Polygonize) và có ít nhất 1 Đường cần chuyển sang Vùng
+      const polygonizeCandidates = [];
+      if (lineToPolyMode === 'polygonize_network') {
+        for (let index = 0; index < state.placemarks.length; index += 1) {
+          if (toDelete.has(index)) continue;
+          const pmInfo = state.placemarks[index];
+          const rule = ruleMap.get(keyFor(pmInfo.origType, pmInfo.color, pmInfo.landType));
+          if (!rule || rule.locked) continue;
+          const hasTrimmedChains = Array.isArray(pmInfo.trimmedChains) && pmInfo.trimmedChains.length > 0;
+          if (hasTrimmedChains) continue;
+          if (rule.targetGeom === 'Polygon' && (pmInfo.origType === 'LineString' || pmInfo.origType === 'Polygon')) {
+            polygonizeCandidates.push({
+              index,
+              pmInfo,
+              rule,
+              element: freshElements[index]
+            });
+          }
+        }
+      }
+      const hasLineToPolyInCandidates = polygonizeCandidates.some(c => c.pmInfo.origType === 'LineString');
+      const polygonizeHandledIndices = new Set();
+
+      if (lineToPolyMode === 'polygonize_network' && hasLineToPolyInCandidates) {
+        const { polygons, danglingLines } = polygonizeNetworkToPolygons(polygonizeCandidates, 0.25);
+        if (polygons.length > 0) {
+          const anchor = polygonizeCandidates[0].element;
+          const parentContainer = anchor.parentNode;
+          const refNext = anchor.nextSibling;
+
+          for (const c of polygonizeCandidates) {
+            polygonizeHandledIndices.add(c.index);
+          }
+
+          let polyNum = 1;
+          for (const face of polygons) {
+            const src = polygonizeCandidates[face.sourceIdx] || polygonizeCandidates[0];
+            const clone = src.element.cloneNode(true);
+            const oldLine = directChild(clone, 'LineString');
+            if (oldLine) oldLine.remove();
+            const oldPoly = directChild(clone, 'Polygon');
+            if (oldPoly) oldPoly.remove();
+
+            const nameEl = directChild(clone, 'name');
+            if (nameEl) {
+              nameEl.textContent = src.pmInfo.name || `Thửa ${polyNum}`;
+            }
+            updateExtendedData(clone, src.rule.targetColor, src.rule.targetLt);
+            const polygonEl = appendNsElement(clone, 'Polygon');
+            if (src.pmInfo.altitudeMode) {
+              const alt = appendNsElement(polygonEl, 'altitudeMode');
+              alt.textContent = src.pmInfo.altitudeMode;
+            }
+            const outer = appendNsElement(polygonEl, 'outerBoundaryIs');
+            const ring = appendNsElement(outer, 'LinearRing');
+            const coords = appendNsElement(ring, 'coordinates');
+            coords.textContent = face.coordsText;
+            updateStyle(clone, 'Polygon', src.rule.targetColor);
+
+            if (parentContainer) parentContainer.insertBefore(clone, refNext);
+            polygonizedCount += 1;
+            polyNum += 1;
+          }
+
+          for (const dLine of danglingLines) {
+            const src = polygonizeCandidates[dLine.sourceIdx] || polygonizeCandidates[0];
+            const clone = src.element.cloneNode(true);
+            const oldLine = directChild(clone, 'LineString');
+            if (oldLine) oldLine.remove();
+            const oldPoly = directChild(clone, 'Polygon');
+            if (oldPoly) oldPoly.remove();
+
+            updateExtendedData(clone, src.rule.targetColor, src.rule.targetLt);
+            const lineEl = appendNsElement(clone, 'LineString');
+            if (src.pmInfo.altitudeMode) {
+              const alt = appendNsElement(lineEl, 'altitudeMode');
+              alt.textContent = src.pmInfo.altitudeMode;
+            }
+            const coords = appendNsElement(lineEl, 'coordinates');
+            coords.textContent = dLine.coordsText;
+            updateStyle(clone, 'LineString', src.rule.targetColor);
+
+            if (parentContainer) parentContainer.insertBefore(clone, refNext);
+            polygonizedDanglingCount += 1;
+          }
+
+          for (const c of polygonizeCandidates) {
+            if (c.element.parentNode) c.element.parentNode.removeChild(c.element);
+          }
+          totalConverted += polygonizedCount;
+        }
+      }
 
       for (let index = 0; index < state.placemarks.length; index += 1) {
+        if (polygonizeHandledIndices.has(index)) continue;
         const pmInfo = state.placemarks[index];
         const element = freshElements[index];
         if (toDelete.has(index)) {
@@ -2822,11 +3387,14 @@ function saveKml(overwrite, options = {}) {
         if (rule && !rule.locked) {
           const targetGeom = hasTrimmedChains ? 'LineString' : rule.targetGeom;
           updateExtendedData(element, rule.targetColor, rule.targetLt);
-          totalConverted += updateGeometry(pmInfo, element, targetGeom);
-          updateStyle(element, targetGeom, rule.targetColor);
-          finalGeom = targetGeom;
+          const geomRes = updateGeometry(pmInfo, element, targetGeom, lineToPolyMode);
+          totalConverted += geomRes.converted;
+          finalGeom = geomRes.actualGeom;
+          if (geomRes.skippedReason === 'open_polyline') keptOpenLines += 1;
+          else if (geomRes.skippedReason === 'invalid_polygon') keptTwoPtLines += 1;
+          updateStyle(element, finalGeom, rule.targetColor);
         } else if (hasTrimmedChains && pmInfo.origType === 'Polygon') {
-          updateGeometry(pmInfo, element, 'LineString');
+          updateGeometry(pmInfo, element, 'LineString', lineToPolyMode);
           updateStyle(element, 'LineString', pmInfo.color);
           finalGeom = 'LineString';
         }
@@ -2873,7 +3441,9 @@ function saveKml(overwrite, options = {}) {
         }
       }
 
-      const finalOutputCount = remain + splitCreatedCount;
+      const finalOutputCount = polygonizeHandledIndices.size > 0
+        ? (remain - polygonizeHandledIndices.size + polygonizedCount + polygonizedDanglingCount + splitCreatedCount)
+        : (remain + splitCreatedCount);
       if (finalOutputCount <= 500) {
         try { indentXml(doc.documentElement); } catch (_) { /* bỏ qua như bản gốc */ }
       }
@@ -2884,10 +3454,21 @@ function saveKml(overwrite, options = {}) {
       const trimReportLine = trimmedObjActual > 0
         ? `\n• Đã cắt bỏ đoạn cạnh bị đè: ${trimmedSegActual.toLocaleString('en-US')} đoạn (trên ${trimmedObjActual.toLocaleString('en-US')} đối tượng)`
         : '';
+      const protectedLinesTotal = keptOpenLines + keptTwoPtLines;
+      const protectLine = protectedLinesTotal > 0
+        ? `\n• Tự động giữ nguyên dạng Đường (không xóa & không nối chéo sai): ${protectedLinesTotal.toLocaleString('en-US')} đối tượng (${keptOpenLines} đường hở, ${keptTwoPtLines} nét 2 điểm/thẳng)`
+        : '';
+      const polyNetLine = polygonizedCount > 0
+        ? `\n• Đã tự ghép mạng lưới đường (Polygonize): ${polygonizedCount.toLocaleString('en-US')} Vùng khép kín` +
+          (polygonizedDanglingCount > 0 ? ` + giữ nguyên ${polygonizedDanglingCount.toLocaleString('en-US')} nhánh đường lẻ` : '')
+        : '';
       const xyzLine = applyXyz
         ? `\n• Dịch chuyển XYZ: X ${formatSignedNumber(xyzCfg.dx)} (${xyzCfg.unit}), Y ${formatSignedNumber(xyzCfg.dy)} (${xyzCfg.unit}), Z ${formatSignedNumber(xyzCfg.dz)} mét (${shiftedVertices.toLocaleString('en-US')} đỉnh)`
         : '';
-      notify(`Đã xử lý xong file KML.\n\n• Đã XÓA nguyên đối tượng: ${deletedActual.toLocaleString('en-US')} đối tượng${trimReportLine}\n• Đã chuyển đổi / cập nhật: ${totalConverted.toLocaleString('en-US')} đối tượng\n• Tổng đối tượng trong file xuất: ${finalOutputCount.toLocaleString('en-US')} đối tượng${xyzLine}\n• Tải xuống: ${finalSaveName}`, 'Thành công');
+      const hintLine = keptOpenLines > 0
+        ? `\n\nMẹo: Nếu muốn tự động ghép các đường hở giao nhau thành từng thửa Vùng khép kín, hãy chọn "Đường → Vùng: Tự ghép mạng lưới đường (Polygonize)" trên thanh công cụ.`
+        : '';
+      notify(`Đã xử lý xong file KML.\n\n• Đã XÓA nguyên đối tượng: ${deletedActual.toLocaleString('en-US')} đối tượng${trimReportLine}\n• Đã chuyển đổi hình học: ${totalConverted.toLocaleString('en-US')} đối tượng${protectLine}${polyNetLine}\n• Tổng đối tượng trong file xuất: ${finalOutputCount.toLocaleString('en-US')} đối tượng${xyzLine}\n• Tải xuống: ${finalSaveName}${hintLine}`, 'Thành công');
       setStatus('Đã lưu file KML thành công.');
     } catch (error) {
       hideBusy();
