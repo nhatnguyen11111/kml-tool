@@ -3,8 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Chuyển Đổi Đường / Vùng &amp; Xóa Thuộc Tính KML</title>
-  <link rel="stylesheet" href="styles.css?v=16">
+  <title>Chuyển Đổi Đường / Vùng &amp; Thuộc Tính KML</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=17">
 </head>
 <body>
   <main class="app-shell">
@@ -135,13 +138,13 @@
         <div class="toolbar-row">
           <div class="tool-group">
             <span class="tool-group-label">Hình học</span>
-            <button id="all-to-polygon" type="button">
+            <button id="all-to-polygon" type="button" title="Đặt tất cả các nhóm mở khóa sang kiểu Vùng (Polygon)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <polygon points="12 2 19 7 16 16 8 16 5 7 12 2"></polygon>
               </svg>
               <span>Tất cả → Vùng</span>
             </button>
-            <button id="all-to-line" type="button">
+            <button id="all-to-line" type="button" title="Đặt tất cả các nhóm mở khóa sang kiểu Đường (LineString)">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="3 17 9 11 13 15 21 7"></polyline>
                 <circle cx="3" cy="17" r="1.5"></circle>
@@ -149,7 +152,7 @@
               </svg>
               <span>Tất cả → Đường</span>
             </button>
-            <button id="toggle-all-geometry" type="button">
+            <button id="toggle-all-geometry" type="button" title="Đảo ngược giữa Đường và Vùng cho tất cả nhóm mở khóa">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="17 1 21 5 17 9"></polyline>
                 <path d="M3 11V9a4 4 0 0 1 4-4h14"></path>
@@ -158,6 +161,12 @@
               </svg>
               <span>Đảo kiểu (Đường ↔ Vùng)</span>
             </button>
+          </div>
+
+          <span class="separator"></span>
+
+          <div class="tool-group">
+            <label class="tool-group-label" for="line-to-poly-mode">Chuyển đổi</label>
             <select id="line-to-poly-mode" class="geom-mode-select" title="Cách xử lý đường hở và nét 2 điểm khi chuyển Đường sang Vùng">
               <option value="safe_closed_only" selected>Đường → Vùng: An toàn (Giữ đường hở &amp; nét 2 điểm)</option>
               <option value="polygonize_network">Đường → Vùng: Tự ghép mạng lưới đường (Polygonize)</option>
@@ -169,14 +178,14 @@
 
           <div class="tool-group">
             <span class="tool-group-label">Khóa nhóm</span>
-            <button id="unlock-all" type="button">
+            <button id="unlock-all" type="button" title="Mở khóa toàn bộ nhóm để cho phép chỉnh sửa">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                 <path d="M7 11V7a5 5 0 0 1 9.9-1"></path>
               </svg>
               <span>Mở khóa</span>
             </button>
-            <button id="lock-all" type="button">
+            <button id="lock-all" type="button" title="Khóa toàn bộ nhóm để tránh thay đổi ngoài ý muốn">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
                 <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
@@ -188,7 +197,7 @@
           <span class="separator"></span>
 
           <div class="tool-group">
-            <label class="tool-group-label" for="batch-land-type">Gán mã đất chung</label>
+            <label class="tool-group-label" for="batch-land-type">Gán mã đất</label>
             <div class="input-action-group">
               <div class="combo-wrap">
                 <input id="batch-land-type" type="text" value="ONT" autocomplete="off">
@@ -196,7 +205,7 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
                 </button>
               </div>
-              <button id="apply-batch-land-type" type="button">
+              <button id="apply-batch-land-type" type="button" title="Gán mã loại đất và màu chuẩn tương ứng cho toàn bộ nhóm mở khóa">
                 <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12"></polyline>
                 </svg>
@@ -209,7 +218,7 @@
 
           <div class="tool-group">
             <span class="tool-group-label">Tọa độ</span>
-            <button id="jump-xyz-tab" type="button">
+            <button id="jump-xyz-tab" type="button" title="Mở tab điều chỉnh dịch chuyển tọa độ Kinh độ X, Vĩ độ Y và Độ cao Z">
               <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3"></circle>
                 <line x1="12" y1="2" x2="12" y2="6"></line>
@@ -217,7 +226,7 @@
                 <line x1="2" y1="12" x2="6" y2="12"></line>
                 <line x1="18" y1="12" x2="22" y2="12"></line>
               </svg>
-              <span>Điều chỉnh Tọa độ XYZ</span>
+              <span>Điều chỉnh XYZ</span>
             </button>
           </div>
         </div>
@@ -897,6 +906,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 </body>
 </html>
