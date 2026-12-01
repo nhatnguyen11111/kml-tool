@@ -327,11 +327,14 @@ input[type="color"]:focus-visible { outline: none; box-shadow: var(--ring); bord
 .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .brand-icon {
   display: grid; place-items: center;
-  width: 38px; height: 38px; flex-shrink: 0;
+  width: 42px; height: 42px; flex-shrink: 0;
   border-radius: 11px;
-  background: linear-gradient(145deg, #139583 0%, #0a6558 100%);
-  color: #fff;
-  box-shadow: 0 6px 14px -4px rgba(13, 122, 107, .55), inset 0 1px 0 rgba(255, 255, 255, .22);
+  background: transparent;
+}
+.brand-icon img {
+  width: 100%; height: 100%;
+  display: block;
+  object-fit: contain;
 }
 .brand-icon svg { width: 21px; height: 21px; }
 .brand-text { min-width: 0; }
