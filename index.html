@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Chuyển Đổi Đường / Vùng &amp; Xóa Thuộc Tính KML</title>
   <meta name="theme-color" content="#0d7a6b">
-  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=20">
-  <link rel="apple-touch-icon" sizes="256x256" href="logo.png?v=20">
-  <link rel="stylesheet" href="styles.css?v=20">
+  <link rel="icon" type="image/png" sizes="64x64" href="favicon.png?v=21">
+  <link rel="apple-touch-icon" sizes="256x256" href="logo.png?v=21">
+  <link rel="stylesheet" href="styles.css?v=21">
 </head>
 <body>
   <main class="app-shell">
@@ -47,6 +47,55 @@
         <input id="file-input" type="file">
       </div>
     </header>
+
+    <section id="salary-bar" class="salary-bar is-countdown" aria-label="Bộ đếm ngược ngày có lương hàng tháng">
+      <div class="salary-bar-left">
+        <span class="salary-pulse-dot" aria-hidden="true"></span>
+        <svg class="icon salary-bar-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+        </svg>
+        <span id="salary-bar-title" class="salary-bar-title">Đếm ngược ngày có lương…</span>
+        <span id="salary-bar-meta" class="salary-bar-meta"></span>
+      </div>
+
+      <div class="salary-bar-clock" role="timer" aria-live="off">
+        <span id="salary-clock-prefix" class="salary-clock-prefix">Còn</span>
+        <div class="salary-units">
+          <span class="salary-unit"><strong id="salary-days">00</strong><em>ngày</em></span>
+          <span class="salary-sep" aria-hidden="true">:</span>
+          <span class="salary-unit"><strong id="salary-hours">00</strong><em>giờ</em></span>
+          <span class="salary-sep" aria-hidden="true">:</span>
+          <span class="salary-unit"><strong id="salary-minutes">00</strong><em>phút</em></span>
+          <span class="salary-sep" aria-hidden="true">:</span>
+          <span class="salary-unit"><strong id="salary-seconds">00</strong><em>giây</em></span>
+        </div>
+      </div>
+
+      <div class="salary-bar-actions">
+        <span id="salary-paid-pill" class="salary-paid-pill" hidden>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span id="salary-paid-pill-text">Đã nhận lương</span>
+        </span>
+        <button type="button" id="salary-confirm-btn" class="salary-confirm-btn" hidden>
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+          <span id="salary-confirm-btn-label">Xác nhận đã có lương</span>
+        </button>
+        <button type="button" id="salary-open-dialog" class="salary-detail-btn" title="Xem chi tiết, lịch sử nhận lương từng tháng và cài đặt">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"></circle>
+            <polyline points="12 6 12 12 16 14"></polyline>
+          </svg>
+          <span>Chi tiết</span>
+        </button>
+      </div>
+    </section>
 
     <label id="drop-zone" class="drop-zone" for="file-input" aria-label="Khu vực kéo thả file KML">
       <div class="drop-hero">
@@ -831,6 +880,102 @@
     </div>
   </dialog>
 
+  <dialog id="salary-dialog" class="modal salary-modal">
+    <div class="salary-modal-shell">
+      <header class="modal-header">
+        <div class="modal-title-group">
+          <div id="salary-dlg-icon" class="modal-icon salary-modal-icon">
+            <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <div>
+            <h2>Bộ Đếm Ngược &amp; Theo Dõi Ngày Có Lương</h2>
+            <p>Mốc có lương mặc định: <strong>ngày 01 hàng tháng lúc 00:00</strong> · tự động báo &amp; đếm trễ nếu chưa xác nhận</p>
+          </div>
+        </div>
+        <button type="button" class="icon-button" id="close-salary-dialog" aria-label="Đóng">
+          <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </header>
+
+      <div class="salary-modal-body">
+        <div id="salary-hero" class="salary-hero is-countdown">
+          <div class="salary-hero-top">
+            <span id="salary-hero-badge" class="salary-hero-badge">Đang đếm ngược kỳ tới</span>
+            <span id="salary-hero-target" class="salary-hero-target"></span>
+          </div>
+
+          <div class="salary-hero-grid">
+            <div class="salary-tile">
+              <strong id="salary-dlg-days">00</strong>
+              <span>Ngày</span>
+            </div>
+            <div class="salary-tile">
+              <strong id="salary-dlg-hours">00</strong>
+              <span>Giờ</span>
+            </div>
+            <div class="salary-tile">
+              <strong id="salary-dlg-minutes">00</strong>
+              <span>Phút</span>
+            </div>
+            <div class="salary-tile">
+              <strong id="salary-dlg-seconds">00</strong>
+              <span>Giây</span>
+            </div>
+          </div>
+
+          <div id="salary-progress-wrap" class="salary-progress-wrap">
+            <div class="salary-progress-track">
+              <div id="salary-progress-fill" class="salary-progress-fill" style="width: 0%"></div>
+            </div>
+            <div id="salary-progress-text" class="salary-progress-text"></div>
+          </div>
+
+          <div id="salary-overdue-alert" class="salary-overdue-alert" hidden></div>
+
+          <div class="salary-hero-actions">
+            <button type="button" id="salary-dlg-primary-btn" class="primary-button"></button>
+            <button type="button" id="salary-dlg-undo-btn" hidden>
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+                <polyline points="3 3 3 8 8 8"></polyline>
+              </svg>
+              <span id="salary-dlg-undo-label">Hoàn tác xác nhận</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="salary-settings-row">
+          <label for="salary-start-month">
+            <strong>Bắt đầu theo dõi từ tháng:</strong>
+            <span>Mặc định tính từ tháng hiện tại; các kỳ từ mốc này trở đi chưa xác nhận sẽ báo trễ lương.</span>
+          </label>
+          <input id="salary-start-month" type="month">
+        </div>
+
+        <div class="salary-history-section">
+          <div class="salary-history-head">
+            <h3>Lịch sử kỳ lương theo từng tháng</h3>
+            <span id="salary-history-summary" class="salary-history-summary"></span>
+          </div>
+          <div class="salary-history-list" id="salary-history-list"></div>
+        </div>
+      </div>
+
+      <footer class="modal-actions">
+        <span class="salary-modal-note">Trạng thái xác nhận lương được lưu tự động trên trình duyệt này.</span>
+        <button type="button" id="close-salary-dialog-bottom">Đóng</button>
+      </footer>
+    </div>
+  </dialog>
+
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <div id="busy" class="busy" hidden>
@@ -840,6 +985,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>

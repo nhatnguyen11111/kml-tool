@@ -3881,3 +3881,537 @@ async function initVisitorCounter() {
 }
 
 initVisitorCounter();
+
+/* ==========================================================================
+   Bộ đếm ngược ngày có lương theo từng tháng (mốc ngày 01 hàng tháng 00:00)
+   - Cập nhật chính xác từng ngày, giờ, phút, giây.
+   - Bắt đầu theo dõi từ tháng hiện tại; nếu chưa xác nhận đã có lương thì báo
+     và đếm thời gian trễ lương tính từ 00:00 ngày 01 của tháng chưa xác nhận.
+   ========================================================================== */
+function initSalaryCountdown() {
+  const bar = $('#salary-bar');
+  if (!bar) return;
+
+  const STORAGE_KEY = 'kml_tool_salary_tracker_v1';
+  const MAX_HISTORY_MONTHS = 120;
+
+  const ui = {
+    bar,
+    barTitle: $('#salary-bar-title'),
+    barMeta: $('#salary-bar-meta'),
+    clockPrefix: $('#salary-clock-prefix'),
+    days: $('#salary-days'),
+    hours: $('#salary-hours'),
+    minutes: $('#salary-minutes'),
+    seconds: $('#salary-seconds'),
+    paidPill: $('#salary-paid-pill'),
+    paidPillText: $('#salary-paid-pill-text'),
+    confirmBtn: $('#salary-confirm-btn'),
+    confirmBtnLabel: $('#salary-confirm-btn-label'),
+    openDialogBtn: $('#salary-open-dialog'),
+
+    dialog: $('#salary-dialog'),
+    dlgIcon: $('#salary-dlg-icon'),
+    closeTop: $('#close-salary-dialog'),
+    closeBottom: $('#close-salary-dialog-bottom'),
+    hero: $('#salary-hero'),
+    heroBadge: $('#salary-hero-badge'),
+    heroTarget: $('#salary-hero-target'),
+    dlgDays: $('#salary-dlg-days'),
+    dlgHours: $('#salary-dlg-hours'),
+    dlgMinutes: $('#salary-dlg-minutes'),
+    dlgSeconds: $('#salary-dlg-seconds'),
+    progressWrap: $('#salary-progress-wrap'),
+    progressFill: $('#salary-progress-fill'),
+    progressText: $('#salary-progress-text'),
+    overdueAlert: $('#salary-overdue-alert'),
+    dlgPrimaryBtn: $('#salary-dlg-primary-btn'),
+    dlgUndoBtn: $('#salary-dlg-undo-btn'),
+    dlgUndoLabel: $('#salary-dlg-undo-label'),
+    startMonthInput: $('#salary-start-month'),
+    historySummary: $('#salary-history-summary'),
+    historyList: $('#salary-history-list')
+  };
+
+  function pad2(num) {
+    return String(Math.max(0, Math.floor(num))).padStart(2, '0');
+  }
+
+  function toMonthKey(year, monthIndex) {
+    return `${year}-${pad2(monthIndex + 1)}`;
+  }
+
+  function parseMonthKey(key) {
+    if (typeof key !== 'string' || !/^\d{4}-\d{2}$/.test(key)) return null;
+    const year = Number.parseInt(key.slice(0, 4), 10);
+    const month = Number.parseInt(key.slice(5, 7), 10);
+    if (!Number.isFinite(year) || !Number.isFinite(month) || month < 1 || month > 12) return null;
+    return { year, monthIndex: month - 1 };
+  }
+
+  function formatMonthVN(key) {
+    const parsed = parseMonthKey(key);
+    if (!parsed) return key;
+    return `${pad2(parsed.monthIndex + 1)}/${parsed.year}`;
+  }
+
+  function paydayDateFromKey(key) {
+    const parsed = parseMonthKey(key);
+    if (!parsed) return new Date();
+    return new Date(parsed.year, parsed.monthIndex, 1, 0, 0, 0, 0);
+  }
+
+  function nextMonthKey(key) {
+    const parsed = parseMonthKey(key);
+    if (!parsed) return key;
+    const nextM = parsed.monthIndex + 1;
+    if (nextM >= 12) return toMonthKey(parsed.year + 1, 0);
+    return toMonthKey(parsed.year, nextM);
+  }
+
+  function listMonthsInclusive(startKey, endKey) {
+    const start = parseMonthKey(startKey);
+    const end = parseMonthKey(endKey);
+    if (!start || !end) return [];
+    const totalStart = start.year * 12 + start.monthIndex;
+    const totalEnd = end.year * 12 + end.monthIndex;
+    if (totalStart > totalEnd) return [endKey];
+    const clampedStart = Math.max(totalStart, totalEnd - (MAX_HISTORY_MONTHS - 1));
+    const list = [];
+    for (let idx = clampedStart; idx <= totalEnd; idx += 1) {
+      const y = Math.floor(idx / 12);
+      const m = idx % 12;
+      list.push(toMonthKey(y, m));
+    }
+    return list;
+  }
+
+  function splitDuration(ms) {
+    const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+    const days = Math.floor(totalSeconds / 86400);
+    const hours = Math.floor((totalSeconds % 86400) / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const seconds = totalSeconds % 60;
+    return { days, hours, minutes, seconds, totalSeconds };
+  }
+
+  function formatPaidTimestamp(isoStr) {
+    const dt = new Date(isoStr);
+    if (Number.isNaN(dt.getTime())) return '';
+    return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())} ngày ${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)}/${dt.getFullYear()}`;
+  }
+
+  function formatLateSummary(lateMs) {
+    const d = splitDuration(lateMs);
+    if (d.days <= 0) {
+      return `đúng ngày 01 (${pad2(d.hours)}g ${pad2(d.minutes)}p sau 00:00)`;
+    }
+    return `trễ ${d.days} ngày ${pad2(d.hours)}g ${pad2(d.minutes)}p`;
+  }
+
+  function loadStore(now) {
+    const currentKey = toMonthKey(now.getFullYear(), now.getMonth());
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          const validStart = parseMonthKey(parsed.startMonth) ? parsed.startMonth : currentKey;
+          const confirmed = parsed.confirmed && typeof parsed.confirmed === 'object' ? { ...parsed.confirmed } : {};
+          return { startMonth: validStart, confirmed };
+        }
+      }
+    } catch (_) {
+      // Fall back to fresh in-memory state when storage is unavailable
+    }
+    const fresh = { startMonth: currentKey, confirmed: {} };
+    saveStore(fresh);
+    return fresh;
+  }
+
+  function saveStore(data) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (_) {
+      // Ignore storage quota or private-mode errors
+    }
+  }
+
+  function computeSnapshot(now, data) {
+    const curKey = toMonthKey(now.getFullYear(), now.getMonth());
+    const validStart = parseMonthKey(data.startMonth) ? data.startMonth : curKey;
+    const effectiveStart = validStart > curKey ? curKey : validStart;
+    const dueMonths = listMonthsInclusive(effectiveStart, curKey);
+    const unconfirmed = dueMonths.filter(key => !data.confirmed[key]);
+
+    if (unconfirmed.length > 0) {
+      const targetKey = unconfirmed[0];
+      const targetDate = paydayDateFromKey(targetKey);
+      const diffMs = Math.max(0, now.getTime() - targetDate.getTime());
+      return {
+        mode: 'overdue',
+        curKey,
+        effectiveStart,
+        dueMonths,
+        unconfirmed,
+        targetKey,
+        targetDate,
+        diffMs,
+        diff: splitDuration(diffMs)
+      };
+    }
+
+    const nextKey = nextMonthKey(curKey);
+    const targetDate = paydayDateFromKey(nextKey);
+    const cycleStart = paydayDateFromKey(curKey);
+    const diffMs = Math.max(0, targetDate.getTime() - now.getTime());
+    const cycleTotalMs = Math.max(1, targetDate.getTime() - cycleStart.getTime());
+    const elapsedCycleMs = Math.max(0, now.getTime() - cycleStart.getTime());
+    const progressPct = Math.min(100, Math.max(0, (elapsedCycleMs / cycleTotalMs) * 100));
+    const daysInMonth = Math.round(cycleTotalMs / 86400000);
+
+    return {
+      mode: 'countdown',
+      curKey,
+      effectiveStart,
+      dueMonths,
+      unconfirmed: [],
+      targetKey: nextKey,
+      targetDate,
+      diffMs,
+      diff: splitDuration(diffMs),
+      progressPct,
+      daysInMonth
+    };
+  }
+
+  let store = loadStore(new Date());
+  let lastSnapshot = null;
+  let lastHistorySignature = '';
+  let timerId = null;
+
+  function confirmMonth(monthKey) {
+    const now = new Date();
+    const payday = paydayDateFromKey(monthKey);
+    const lateMs = Math.max(0, now.getTime() - payday.getTime());
+    store.confirmed[monthKey] = {
+      paidAt: now.toISOString(),
+      lateMs
+    };
+    saveStore(store);
+    lastHistorySignature = '';
+    const snap = render(now, false);
+    if (snap.mode === 'countdown') {
+      showToast(
+        `Đã xác nhận nhận lương tháng ${formatMonthVN(monthKey)}!`,
+        `Đang đếm ngược kỳ tiếp theo: 01/${formatMonthVN(snap.targetKey)}.`
+      );
+    } else {
+      showToast(
+        `Đã xác nhận nhận lương tháng ${formatMonthVN(monthKey)}`,
+        `Còn ${snap.unconfirmed.length} kỳ lương chưa xác nhận (từ T${formatMonthVN(snap.targetKey)}).`
+      );
+    }
+  }
+
+  function unconfirmMonth(monthKey) {
+    if (!store.confirmed[monthKey]) return;
+    delete store.confirmed[monthKey];
+    saveStore(store);
+    lastHistorySignature = '';
+    render(new Date(), false);
+    showToast(
+      `Đã hoàn tác xác nhận lương tháng ${formatMonthVN(monthKey)}`,
+      `Hệ thống đã chuyển về chế độ báo & đếm ngày trễ lương từ 01/${formatMonthVN(monthKey)}.`
+    );
+  }
+
+  function renderHistoryList(snap, now) {
+    if (!ui.historyList) return;
+    const paidCount = snap.dueMonths.length - snap.unconfirmed.length;
+    ui.historySummary.textContent = `Đã xác nhận ${paidCount}/${snap.dueMonths.length} kỳ từ T${formatMonthVN(snap.effectiveStart)}`;
+
+    const frag = document.createDocumentFragment();
+
+    // Preview upcoming payday row when everything up to current month is confirmed
+    const upcomingKey = nextMonthKey(snap.curKey);
+    const upcomingRow = document.createElement('div');
+    upcomingRow.className = 'salary-history-row is-upcoming';
+    const upcomingInfo = document.createElement('div');
+    upcomingInfo.className = 'salary-history-info';
+    const upcomingTitle = document.createElement('div');
+    upcomingTitle.className = 'salary-history-month';
+    upcomingTitle.textContent = `Tháng ${formatMonthVN(upcomingKey)}`;
+    const upcomingChip = document.createElement('span');
+    upcomingChip.className = 'salary-status-chip is-upcoming';
+    upcomingChip.textContent = 'Kỳ tiếp theo';
+    upcomingTitle.appendChild(upcomingChip);
+    const upcomingSub = document.createElement('div');
+    upcomingSub.className = 'salary-history-sub';
+    upcomingSub.textContent = `Mốc nhận lương: 00:00 ngày 01/${formatMonthVN(upcomingKey)}`;
+    upcomingInfo.append(upcomingTitle, upcomingSub);
+    upcomingRow.appendChild(upcomingInfo);
+    frag.appendChild(upcomingRow);
+
+    const reversedDue = [...snap.dueMonths].reverse();
+    for (const key of reversedDue) {
+      const record = store.confirmed[key];
+      const isPaid = Boolean(record);
+      const row = document.createElement('div');
+      row.className = `salary-history-row ${isPaid ? 'is-paid' : 'is-overdue'}`;
+
+      const info = document.createElement('div');
+      info.className = 'salary-history-info';
+
+      const title = document.createElement('div');
+      title.className = 'salary-history-month';
+      title.textContent = `Tháng ${formatMonthVN(key)}`;
+
+      const chip = document.createElement('span');
+      chip.className = `salary-status-chip ${isPaid ? 'is-paid' : 'is-overdue'}`;
+      chip.textContent = isPaid ? 'Đã nhận lương' : 'Chưa xác nhận';
+      title.appendChild(chip);
+
+      const sub = document.createElement('div');
+      sub.className = 'salary-history-sub';
+      if (isPaid) {
+        const ts = formatPaidTimestamp(record.paidAt);
+        const lateText = typeof record.lateMs === 'number' ? ` · ${formatLateSummary(record.lateMs)}` : '';
+        sub.textContent = ts ? `Xác nhận lúc ${ts}${lateText}` : `Đã xác nhận nhận lương${lateText}`;
+      } else {
+        const liveSpan = document.createElement('span');
+        liveSpan.dataset.liveOverdueMonth = key;
+        const d = splitDuration(now.getTime() - paydayDateFromKey(key).getTime());
+        liveSpan.textContent = `Quá mốc 01/${formatMonthVN(key)} · Trễ ${d.days} ngày ${pad2(d.hours)}:${pad2(d.minutes)}:${pad2(d.seconds)}`;
+        sub.appendChild(liveSpan);
+      }
+
+      info.append(title, sub);
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `salary-row-btn ${isPaid ? '' : 'is-confirm'}`;
+      btn.textContent = isPaid ? 'Hoàn tác' : 'Xác nhận';
+      btn.addEventListener('click', () => {
+        if (isPaid) {
+          unconfirmMonth(key);
+        } else {
+          confirmMonth(key);
+        }
+      });
+
+      row.append(info, btn);
+      frag.appendChild(row);
+    }
+
+    ui.historyList.replaceChildren(frag);
+  }
+
+  function updateLiveHistoryOverdue(now) {
+    if (!ui.historyList) return;
+    const liveNodes = ui.historyList.querySelectorAll('[data-live-overdue-month]');
+    liveNodes.forEach(node => {
+      const key = node.dataset.liveOverdueMonth;
+      if (!key) return;
+      const d = splitDuration(now.getTime() - paydayDateFromKey(key).getTime());
+      node.textContent = `Quá mốc 01/${formatMonthVN(key)} · Trễ ${d.days} ngày ${pad2(d.hours)}:${pad2(d.minutes)}:${pad2(d.seconds)}`;
+    });
+  }
+
+  function render(now, allowTransitionToast) {
+    const snap = computeSnapshot(now, store);
+    const isOverdue = snap.mode === 'overdue';
+    const prevMode = lastSnapshot ? lastSnapshot.mode : null;
+
+    if (allowTransitionToast && prevMode === 'countdown' && isOverdue) {
+      showToast(
+        `Đã đến ngày có lương tháng ${formatMonthVN(snap.targetKey)}!`,
+        'Bấm "Xác nhận đã có lương" khi nhận được lương; nếu chưa xác nhận hệ thống sẽ đếm thời gian trễ lương.'
+      );
+    }
+
+    lastSnapshot = snap;
+
+    // 1. Slim live strip below header
+    ui.bar.classList.toggle('is-overdue', isOverdue);
+    ui.bar.classList.toggle('is-countdown', !isOverdue);
+
+    const dayStr = snap.diff.days >= 100 ? String(snap.diff.days) : pad2(snap.diff.days);
+    ui.days.textContent = dayStr;
+    ui.hours.textContent = pad2(snap.diff.hours);
+    ui.minutes.textContent = pad2(snap.diff.minutes);
+    ui.seconds.textContent = pad2(snap.diff.seconds);
+
+    if (isOverdue) {
+      const targetVN = formatMonthVN(snap.targetKey);
+      if (snap.unconfirmed.length > 1) {
+        ui.barTitle.textContent = `Chưa có lương ${snap.unconfirmed.length} kỳ (từ T${targetVN})`;
+        ui.barMeta.textContent = `Mốc 01/${targetVN}`;
+      } else if (snap.diff.days === 0) {
+        ui.barTitle.textContent = `Đến ngày lương T${targetVN} — Chưa xác nhận`;
+        ui.barMeta.textContent = `Mốc 01/${targetVN} · 00:00`;
+      } else {
+        ui.barTitle.textContent = `Trễ lương tháng ${targetVN} — Chưa xác nhận`;
+        ui.barMeta.textContent = `Quá hạn từ 01/${targetVN}`;
+      }
+      ui.clockPrefix.textContent = 'Trễ';
+      ui.paidPill.hidden = true;
+      ui.confirmBtn.hidden = false;
+      ui.confirmBtnLabel.textContent = `Đã có lương T${targetVN}`;
+    } else {
+      const nextVN = formatMonthVN(snap.targetKey);
+      const curVN = formatMonthVN(snap.curKey);
+      ui.barTitle.textContent = `Đếm ngược lương tháng ${nextVN}`;
+      ui.barMeta.textContent = `Ngày 01/${nextVN} · 00:00`;
+      ui.clockPrefix.textContent = 'Còn';
+      ui.paidPill.hidden = false;
+      ui.paidPillText.textContent = `Đã nhận T${curVN}`;
+      ui.confirmBtn.hidden = true;
+    }
+
+    // 2. Detail modal (only sync modal elements when open)
+    if (ui.dialog && ui.dialog.open) {
+      ui.dlgIcon.classList.toggle('is-overdue', isOverdue);
+      ui.dlgIcon.classList.toggle('is-countdown', !isOverdue);
+      ui.hero.classList.toggle('is-overdue', isOverdue);
+      ui.hero.classList.toggle('is-countdown', !isOverdue);
+
+      ui.dlgDays.textContent = dayStr;
+      ui.dlgHours.textContent = pad2(snap.diff.hours);
+      ui.dlgMinutes.textContent = pad2(snap.diff.minutes);
+      ui.dlgSeconds.textContent = pad2(snap.diff.seconds);
+
+      if (ui.startMonthInput) {
+        ui.startMonthInput.max = snap.curKey;
+        if (ui.startMonthInput.value !== snap.effectiveStart) {
+          ui.startMonthInput.value = snap.effectiveStart;
+        }
+      }
+
+      if (isOverdue) {
+        const targetVN = formatMonthVN(snap.targetKey);
+        ui.heroBadge.textContent = snap.diff.days === 0
+          ? 'Đến ngày trả lương · Chờ xác nhận'
+          : `Cảnh báo trễ lương (${snap.diff.days} ngày)`;
+        ui.heroTarget.textContent = `Quá mốc 01/${targetVN} lúc 00:00:00`;
+        ui.progressWrap.hidden = true;
+        ui.overdueAlert.hidden = false;
+        const multiNote = snap.unconfirmed.length > 1
+          ? ` Hiện có ${snap.unconfirmed.length} kỳ lương chưa được xác nhận (${snap.unconfirmed.map(k => `T${formatMonthVN(k)}`).join(', ')}).`
+          : '';
+        ui.overdueAlert.textContent = `Chưa xác nhận đã có lương tháng ${targetVN}. Bộ đếm đang tính thời gian trễ lương kể từ 00:00 ngày 01/${targetVN}: ${snap.diff.days} ngày ${pad2(snap.diff.hours)} giờ ${pad2(snap.diff.minutes)} phút ${pad2(snap.diff.seconds)} giây.${multiNote}`;
+        ui.dlgPrimaryBtn.hidden = false;
+        ui.dlgPrimaryBtn.className = 'primary-button is-confirm-ok';
+        ui.dlgPrimaryBtn.textContent = `✓ Xác nhận đã nhận lương tháng ${targetVN}`;
+        ui.dlgUndoBtn.hidden = true;
+      } else {
+        const nextVN = formatMonthVN(snap.targetKey);
+        const curVN = formatMonthVN(snap.curKey);
+        ui.heroBadge.textContent = 'Đang đếm ngược kỳ lương tiếp theo';
+        ui.heroTarget.textContent = `Mốc có lương: 01/${nextVN} lúc 00:00:00`;
+        ui.progressWrap.hidden = false;
+        ui.progressFill.style.width = `${snap.progressPct.toFixed(2)}%`;
+        ui.progressText.textContent = `Đã qua ${snap.progressPct.toFixed(1)}% chu kỳ tháng ${curVN} (${snap.daysInMonth} ngày) · Còn ${snap.diff.days} ngày ${pad2(snap.diff.hours)} giờ ${pad2(snap.diff.minutes)} phút ${pad2(snap.diff.seconds)} giây`;
+        ui.overdueAlert.hidden = true;
+        ui.dlgPrimaryBtn.hidden = true;
+        ui.dlgUndoBtn.hidden = false;
+        ui.dlgUndoLabel.textContent = `Hoàn tác xác nhận T${curVN}`;
+      }
+
+      const historySig = `${snap.effectiveStart}|${snap.curKey}|${JSON.stringify(store.confirmed)}`;
+      if (historySig !== lastHistorySignature) {
+        renderHistoryList(snap, now);
+        lastHistorySignature = historySig;
+      } else {
+        updateLiveHistoryOverdue(now);
+      }
+    }
+
+    return snap;
+  }
+
+  function scheduleNextTick() {
+    window.clearTimeout(timerId);
+    const delay = Math.max(50, 1005 - (Date.now() % 1000));
+    timerId = window.setTimeout(tick, delay);
+  }
+
+  function tick() {
+    render(new Date(), true);
+    scheduleNextTick();
+  }
+
+  function openSalaryDialog() {
+    if (!ui.dialog) return;
+    lastHistorySignature = '';
+    if (!ui.dialog.open) ui.dialog.showModal();
+    render(new Date(), false);
+  }
+
+  function closeSalaryDialog() {
+    if (ui.dialog && ui.dialog.open) ui.dialog.close();
+  }
+
+  ui.confirmBtn.addEventListener('click', () => {
+    if (lastSnapshot && lastSnapshot.mode === 'overdue') {
+      confirmMonth(lastSnapshot.targetKey);
+    }
+  });
+
+  ui.openDialogBtn.addEventListener('click', openSalaryDialog);
+  if (ui.closeTop) ui.closeTop.addEventListener('click', closeSalaryDialog);
+  if (ui.closeBottom) ui.closeBottom.addEventListener('click', closeSalaryDialog);
+  if (ui.dialog) {
+    ui.dialog.addEventListener('click', event => {
+      if (event.target === ui.dialog) closeSalaryDialog();
+    });
+  }
+
+  if (ui.dlgPrimaryBtn) {
+    ui.dlgPrimaryBtn.addEventListener('click', () => {
+      if (lastSnapshot && lastSnapshot.mode === 'overdue') {
+        confirmMonth(lastSnapshot.targetKey);
+      }
+    });
+  }
+
+  if (ui.dlgUndoBtn) {
+    ui.dlgUndoBtn.addEventListener('click', () => {
+      if (lastSnapshot && lastSnapshot.mode === 'countdown') {
+        unconfirmMonth(lastSnapshot.curKey);
+      }
+    });
+  }
+
+  if (ui.startMonthInput) {
+    ui.startMonthInput.addEventListener('change', () => {
+      const val = ui.startMonthInput.value;
+      if (!parseMonthKey(val)) return;
+      const curKey = toMonthKey(new Date().getFullYear(), new Date().getMonth());
+      store.startMonth = val > curKey ? curKey : val;
+      saveStore(store);
+      lastHistorySignature = '';
+      render(new Date(), false);
+      showToast(
+        `Đã cập nhật tháng bắt đầu theo dõi: T${formatMonthVN(store.startMonth)}`,
+        'Các kỳ chưa xác nhận từ tháng này trở đi sẽ tự động báo và đếm ngày trễ lương.'
+      );
+    });
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) tick();
+  });
+
+  window.addEventListener('storage', event => {
+    if (event.key === STORAGE_KEY) {
+      store = loadStore(new Date());
+      lastHistorySignature = '';
+      render(new Date(), false);
+    }
+  });
+
+  tick();
+}
+
+initSalaryCountdown();

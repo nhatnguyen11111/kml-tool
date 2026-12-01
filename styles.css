@@ -363,6 +363,124 @@ h1 { margin: 0; font-size: 16.5px; font-weight: 700; letter-spacing: -.015em; li
 .file-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
 .file-open-area .primary-button { height: 36px; padding: 0 16px; }
 
+/* ---------- 5b. Thanh đếm ngược ngày có lương ---------- */
+.salary-bar {
+  position: relative;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 7px 24px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+  font-size: 13px;
+  transition: background .2s ease, border-color .2s ease;
+}
+.salary-bar.is-countdown {
+  background: linear-gradient(90deg, rgba(227, 242, 238, .75) 0%, rgba(255, 255, 255, .94) 52%, rgba(232, 245, 236, .68) 100%);
+  border-bottom-color: var(--accent-line);
+}
+.salary-bar.is-overdue {
+  background: linear-gradient(90deg, #fcefed 0%, #fff7f4 52%, #fdf6e4 100%);
+  border-bottom-color: var(--danger-line);
+}
+.salary-bar-left {
+  display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto;
+}
+.salary-pulse-dot {
+  width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(13, 122, 107, .16);
+}
+.salary-bar.is-overdue .salary-pulse-dot {
+  background: var(--danger);
+  box-shadow: 0 0 0 0 rgba(197, 58, 43, .45);
+  animation: salaryPulse 1.6s ease-out infinite;
+}
+.salary-bar-icon { width: 15px; height: 15px; color: var(--accent); flex-shrink: 0; }
+.salary-bar.is-overdue .salary-bar-icon { color: var(--danger); }
+.salary-bar-title {
+  font-weight: 700; color: var(--accent-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.salary-bar.is-overdue .salary-bar-title { color: var(--danger-ink); }
+.salary-bar-meta {
+  display: inline-flex; align-items: center;
+  padding: 1px 8px; border-radius: 999px;
+  background: rgba(27, 38, 34, .06); color: var(--muted);
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; flex-shrink: 0;
+}
+.salary-bar.is-overdue .salary-bar-meta {
+  background: rgba(197, 58, 43, .11); color: var(--danger-ink);
+}
+
+.salary-bar-clock {
+  display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0;
+}
+.salary-clock-prefix {
+  font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em;
+  color: var(--accent-ink);
+}
+.salary-bar.is-overdue .salary-clock-prefix { color: var(--danger); }
+.salary-units {
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.salary-unit {
+  display: inline-flex; align-items: baseline; gap: 3px;
+  padding: 3px 8px; border-radius: 7px;
+  background: var(--surface); border: 1px solid var(--accent-line);
+  box-shadow: var(--shadow-xs);
+  font-variant-numeric: tabular-nums;
+}
+.salary-bar.is-overdue .salary-unit {
+  border-color: var(--danger-line);
+  background: #fff;
+}
+.salary-unit strong {
+  font-family: var(--mono); font-size: 13.5px; font-weight: 700; line-height: 1.2;
+  color: var(--ink);
+}
+.salary-bar.is-overdue .salary-unit strong { color: var(--danger-ink); }
+.salary-unit em {
+  font-style: normal; font-size: 11px; font-weight: 500; color: var(--muted);
+}
+.salary-sep {
+  font-family: var(--mono); font-weight: 700; color: var(--faint); font-size: 12px;
+}
+.salary-bar.is-overdue .salary-sep { color: var(--danger-line); }
+
+.salary-bar-actions {
+  display: flex; align-items: center; gap: 7px; flex-shrink: 0;
+}
+.salary-paid-pill {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 28px; padding: 0 10px; border-radius: 999px;
+  background: var(--ok-soft); border: 1px solid var(--ok-line);
+  color: var(--ok-ink); font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.salary-paid-pill .icon { width: 13px; height: 13px; color: var(--ok); }
+.salary-confirm-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid #18723d; background: var(--ok); color: #fff;
+  font-size: 12.5px; font-weight: 600; white-space: nowrap; cursor: pointer;
+  box-shadow: 0 4px 10px -3px rgba(31, 138, 76, .55);
+  transition: background .15s ease, transform .12s ease;
+}
+.salary-confirm-btn:hover { background: #18723d; border-color: #145e32; color: #fff; }
+.salary-confirm-btn:active { transform: translateY(1px); }
+.salary-confirm-btn .icon { width: 14px; height: 14px; }
+.salary-detail-btn {
+  display: inline-flex; align-items: center; gap: 5px;
+  height: 30px; padding: 0 11px; border-radius: 8px;
+  border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2);
+  font-size: 12.5px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.salary-detail-btn:hover { background: var(--surface-3); border-color: var(--line-strong); color: var(--ink); }
+.salary-detail-btn .icon { width: 14px; height: 14px; color: var(--muted); }
+
+@keyframes salaryPulse {
+  0% { box-shadow: 0 0 0 0 rgba(197, 58, 43, .45); }
+  70% { box-shadow: 0 0 0 8px rgba(197, 58, 43, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(197, 58, 43, 0); }
+}
+
 /* ---------- 6. Màn hình kéo thả (chưa mở tệp) ---------- */
 .drop-zone {
   position: relative;
@@ -864,7 +982,8 @@ tbody tr:hover td { background: var(--surface-2); }
 .modal::backdrop { background: rgba(16, 26, 22, .52); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 .modal > form,
 .dup-modal-shell,
-.notify-shell { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.notify-shell,
+.salary-modal-shell { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 
 .modal-header {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; flex-shrink: 0;
@@ -989,6 +1108,129 @@ tbody tr:hover td { background: var(--surface-2); }
 .notify-kv-dot { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: var(--accent); }
 .notify-kv-val { color: var(--ink); font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
 
+/* Hộp thoại đếm ngược & lịch sử lương */
+.salary-modal { width: min(640px, calc(100vw - 24px)); }
+.salary-modal-icon.is-overdue { background: var(--danger-soft); color: var(--danger); }
+.salary-modal-icon.is-countdown { background: var(--accent-soft); color: var(--accent); }
+.salary-modal-body { display: flex; flex-direction: column; gap: 16px; padding: 18px 20px; overflow: auto; }
+
+.salary-hero {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 18px; border-radius: var(--r-lg);
+  border: 1px solid var(--accent-line);
+  background: linear-gradient(155deg, rgba(227, 242, 238, .65) 0%, #fff 68%);
+}
+.salary-hero.is-overdue {
+  border-color: var(--danger-line);
+  background: linear-gradient(155deg, #fcefed 0%, #fffaf7 68%);
+}
+.salary-hero-top {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+}
+.salary-hero-badge {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 10px; border-radius: 999px;
+  background: var(--accent-soft); border: 1px solid var(--accent-line);
+  color: var(--accent-ink); font-size: 11.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase;
+}
+.salary-hero.is-overdue .salary-hero-badge {
+  background: var(--danger-soft); border-color: var(--danger-line); color: var(--danger-ink);
+}
+.salary-hero-target { font-size: 12.5px; font-weight: 500; color: var(--muted); }
+
+.salary-hero-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+}
+.salary-tile {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  padding: 14px 8px; border-radius: var(--r-md);
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: var(--shadow-xs);
+}
+.salary-hero.is-overdue .salary-tile { border-color: var(--danger-line); }
+.salary-tile strong {
+  font-family: var(--mono); font-size: 28px; font-weight: 700; line-height: 1.1;
+  font-variant-numeric: tabular-nums; color: var(--accent-ink);
+}
+.salary-hero.is-overdue .salary-tile strong { color: var(--danger-ink); }
+.salary-tile span { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+
+.salary-progress-wrap { display: flex; flex-direction: column; gap: 6px; }
+.salary-progress-track {
+  height: 8px; border-radius: 999px; background: rgba(27, 38, 34, .09); overflow: hidden;
+}
+.salary-progress-fill {
+  height: 100%; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent) 0%, #1f8a4c 100%);
+  transition: width .4s ease;
+}
+.salary-progress-text { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.salary-overdue-alert {
+  padding: 10px 13px; border-radius: var(--r-md);
+  border: 1px solid var(--danger-line); background: rgba(197, 58, 43, .08);
+  color: var(--danger-ink); font-size: 12.5px; line-height: 1.5;
+}
+.salary-hero-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.salary-hero-actions .primary-button { height: 38px; padding: 0 16px; }
+.salary-hero-actions .primary-button.is-confirm-ok {
+  background: var(--ok); border-color: #18723d;
+}
+.salary-hero-actions .primary-button.is-confirm-ok:hover {
+  background: #18723d; border-color: #145e32;
+}
+
+.salary-settings-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  padding: 12px 14px; border-radius: var(--r-md);
+  border: 1px solid var(--line); background: var(--surface-2);
+}
+.salary-settings-row label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.salary-settings-row label strong { font-size: 13px; color: var(--ink); }
+.salary-settings-row label span { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.salary-settings-row input[type="month"] {
+  height: 36px; padding: 0 10px; flex-shrink: 0;
+  border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--ink); font-family: var(--mono); font-size: 13px;
+}
+
+.salary-history-section { display: flex; flex-direction: column; gap: 8px; }
+.salary-history-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.salary-history-head h3 { margin: 0; font-size: 14px; font-weight: 700; color: var(--ink); }
+.salary-history-summary { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.salary-history-list {
+  display: flex; flex-direction: column;
+  border: 1px solid var(--line); border-radius: var(--r-md);
+  background: var(--surface); overflow: hidden;
+  max-height: 230px; overflow-y: auto;
+}
+.salary-history-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 10px 14px; border-bottom: 1px solid var(--line);
+}
+.salary-history-row:last-child { border-bottom: 0; }
+.salary-history-row.is-overdue { background: #fff9f8; }
+.salary-history-row.is-upcoming { background: var(--surface-2); }
+.salary-history-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.salary-history-month { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13.5px; color: var(--ink); }
+.salary-history-sub { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.salary-history-row.is-overdue .salary-history-sub { color: var(--danger-ink); font-weight: 500; }
+.salary-status-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;
+}
+.salary-status-chip.is-paid { background: var(--ok-soft); color: var(--ok-ink); border: 1px solid var(--ok-line); }
+.salary-status-chip.is-overdue { background: var(--danger-soft); color: var(--danger-ink); border: 1px solid var(--danger-line); }
+.salary-status-chip.is-upcoming { background: var(--accent-soft); color: var(--accent-ink); border: 1px solid var(--accent-line); }
+.salary-row-btn {
+  height: 30px; padding: 0 11px; border-radius: 7px; font-size: 12px; font-weight: 600; flex-shrink: 0; cursor: pointer;
+}
+.salary-row-btn.is-confirm {
+  background: var(--ok); border-color: #18723d; color: #fff;
+}
+.salary-row-btn.is-confirm:hover { background: #18723d; border-color: #145e32; color: #fff; }
+.salary-modal-note { font-size: 12px; color: var(--muted); }
+
 /* ---------- 15. Menu chuột phải, thông báo nhanh, chờ ---------- */
 .context-menu {
   position: fixed; z-index: 30; min-width: 300px; padding: 6px;
@@ -1057,7 +1299,7 @@ tbody tr:hover td { background: var(--surface-2); }
 /* --- Màn hình rộng: bố cục ứng dụng --- */
 @media (min-width: 1100px) and (min-height: 620px) {
   .app-shell { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow-y: auto; }
-  .app-header { flex: none; }
+  .app-header, .salary-bar { flex: none; }
   .drop-zone { margin: auto; }
 
   #workspace {
@@ -1115,12 +1357,14 @@ tbody tr:hover td { background: var(--surface-2); }
 /* --- Tablet & điện thoại --- */
 @media (max-width: 1099px) {
   .app-header { padding: 8px 16px; }
+  .salary-bar { padding: 8px 16px; flex-wrap: wrap; row-gap: 8px; }
   #workspace { padding: 12px 16px 16px; }
   .xyz-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {
   .subtitle, .visitor-badge { display: none; }
+  .salary-bar-meta, .salary-paid-pill { display: none; }
   .file-name { max-width: 150px; }
   .drop-features { grid-template-columns: minmax(0, 1fr); }
   .drop-zone { padding: 40px 20px 24px; gap: 28px; }
@@ -1134,6 +1378,12 @@ tbody tr:hover td { background: var(--surface-2); }
 
 @media (max-width: 640px) {
   .app-header { flex-wrap: wrap; row-gap: 8px; }
+  .salary-bar { padding: 8px 12px; gap: 8px; }
+  .salary-bar-left { width: 100%; }
+  .salary-bar-clock { width: 100%; justify-content: space-between; }
+  .salary-bar-actions { width: 100%; justify-content: flex-end; }
+  .salary-hero-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .salary-settings-row { flex-direction: column; align-items: stretch; }
   h1 { font-size: 15px; }
   .file-open-area { width: 100%; }
   .file-badge { flex: 1; min-width: 0; }
