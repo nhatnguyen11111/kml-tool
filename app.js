@@ -2823,7 +2823,7 @@ function updateGeometry(pmInfo, pm, targetGeom, lineToPolyMode = 'safe_closed_on
  * Tự bắt điểm chữ T, cắt tại giao điểm, trích xuất toàn bộ các thửa khép kín thực sự,
  * đồng thời giữ lại nguyên vẹn mọi nét nhánh cụt không khép kín dạng LineString.
  */
-function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
+function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.25) {
   if (!sourceItems.length) return { polygons: [], danglingLines: [] };
 
   const R = 6378137.0;
@@ -2892,111 +2892,6 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
 
   if (!rawSegments.length) return { polygons: [], danglingLines: [] };
 
-  function interpRawPoint(seg, r) {
-    if (r <= 1e-5) return seg.a;
-    if (r >= 1 - 1e-5) return seg.b;
-    const lon = seg.a.lon + r * (seg.b.lon - seg.a.lon);
-    const lat = seg.a.lat + r * (seg.b.lat - seg.a.lat);
-    const z = seg.a.z + r * (seg.b.z - seg.a.z);
-    const mx = seg.a.mx + r * (seg.b.mx - seg.a.mx);
-    const my = seg.a.my + r * (seg.b.my - seg.a.my);
-    const hasZ = seg.a.hasZ || seg.b.hasZ;
-    const token = hasZ
-      ? `${lon.toFixed(10)},${lat.toFixed(10)},${z.toFixed(3)}`
-      : `${lon.toFixed(10)},${lat.toFixed(10)}`;
-    return { lon, lat, z, mx, my, hasZ, token };
-  }
-
-  // 0. Tự động bắt nối các đầu hở ngắn (undershoot <= 1.5 m) chiếu thẳng tới cạnh đối diện để không hở góc thửa
-  const maxExtendDist = 1.5;
-  const pointDegree = new Map();
-  const ptKeyOf = (pt) => `${Math.round(pt.mx / snapTol)}:${Math.round(pt.my / snapTol)}`;
-  for (const seg of rawSegments) {
-    const ka = ptKeyOf(seg.a);
-    const kb = ptKeyOf(seg.b);
-    pointDegree.set(ka, (pointDegree.get(ka) || 0) + 1);
-    pointDegree.set(kb, (pointDegree.get(kb) || 0) + 1);
-  }
-  const extraBridgeSegments = [];
-  for (const seg of rawSegments) {
-    const ends = [
-      { pt: seg.a, dirX: -seg.ux, dirY: -seg.uy },
-      { pt: seg.b, dirX: seg.ux, dirY: seg.uy }
-    ];
-    for (const end of ends) {
-      if ((pointDegree.get(ptKeyOf(end.pt)) || 0) > 1) continue;
-      let bestDist = maxExtendDist;
-      let bestTargetPt = null;
-      let bestTargetSeg = null;
-      let bestTargetU = 0;
-
-      for (const other of rawSegments) {
-        if (other === seg || other.sourceIdx === seg.sourceIdx) continue;
-        if (
-          end.pt.mx < other.minX - maxExtendDist ||
-          end.pt.mx > other.maxX + maxExtendDist ||
-          end.pt.my < other.minY - maxExtendDist ||
-          end.pt.my > other.maxY + maxExtendDist
-        ) {
-          continue;
-        }
-        // Kiểm tra tia kéo dài từ đầu mút cắt vào đoạn other
-        const dx2 = other.b.mx - other.a.mx;
-        const dy2 = other.b.my - other.a.my;
-        const denom = end.dirX * dy2 - end.dirY * dx2;
-        if (Math.abs(denom) > 1e-6) {
-          const qpx = other.a.mx - end.pt.mx;
-          const qpy = other.a.my - end.pt.my;
-          const tRay = (qpx * dy2 - qpy * dx2) / denom;
-          const uOther = (qpx * end.dirY - qpy * end.dirX) / denom;
-          if (tRay > snapTol * 0.5 && tRay <= bestDist && uOther >= -0.05 && uOther <= 1.05) {
-            const uc = Math.max(0, Math.min(1, uOther));
-            bestDist = tRay;
-            bestTargetPt = interpRawPoint(other, uc);
-            bestTargetSeg = other;
-            bestTargetU = uc;
-          }
-        }
-        // Hoặc khoảng cách vuông góc gần nhất tới đoạn other
-        const dxP = end.pt.mx - other.a.mx;
-        const dyP = end.pt.my - other.a.my;
-        const proj = Math.max(0, Math.min(other.len, dxP * other.ux + dyP * other.uy));
-        const cx = other.a.mx + proj * other.ux;
-        const cy = other.a.my + proj * other.uy;
-        const dPerp = Math.hypot(end.pt.mx - cx, end.pt.my - cy);
-        if (dPerp > snapTol * 0.5 && dPerp < bestDist) {
-          bestDist = dPerp;
-          bestTargetU = proj / other.len;
-          bestTargetPt = interpRawPoint(other, bestTargetU);
-          bestTargetSeg = other;
-        }
-      }
-
-      if (bestTargetPt && bestTargetSeg) {
-        if (bestTargetU > 1e-4 && bestTargetU < 1 - 1e-4) {
-          bestTargetSeg.splits.push(bestTargetU);
-        }
-        const bLen = Math.hypot(bestTargetPt.mx - end.pt.mx, bestTargetPt.my - end.pt.my);
-        if (bLen > 1e-3) {
-          extraBridgeSegments.push({
-            a: end.pt,
-            b: bestTargetPt,
-            len: bLen,
-            ux: (bestTargetPt.mx - end.pt.mx) / bLen,
-            uy: (bestTargetPt.my - end.pt.my) / bLen,
-            minX: Math.min(end.pt.mx, bestTargetPt.mx),
-            minY: Math.min(end.pt.my, bestTargetPt.my),
-            maxX: Math.max(end.pt.mx, bestTargetPt.mx),
-            maxY: Math.max(end.pt.my, bestTargetPt.my),
-            sourceIdx: seg.sourceIdx,
-            splits: [0, 1]
-          });
-        }
-      }
-    }
-  }
-  for (const bs of extraBridgeSegments) rawSegments.push(bs);
-
   // 1. Thu thập tất cả các điểm đầu mút để bắt giao điểm chữ T (T-junctions)
   const endpoints = [];
   for (const seg of rawSegments) {
@@ -3053,19 +2948,29 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
   // 3. Hàn cụm đỉnh trong phạm vi snapTol để tạo đồ thị phẳng sạch
   const nodes = [];
   function getOrCreateNode(pt) {
-    let bestId = -1;
-    let bestDist = snapTol;
     for (let i = 0; i < nodes.length; i += 1) {
-      const d = Math.hypot(nodes[i].mx - pt.mx, nodes[i].my - pt.my);
-      if (d <= bestDist) {
-        bestDist = d;
-        bestId = i;
+      if (Math.hypot(nodes[i].mx - pt.mx, nodes[i].my - pt.my) <= snapTol) {
+        return i;
       }
     }
-    if (bestId !== -1) return bestId;
     const id = nodes.length;
     nodes.push({ id, mx: pt.mx, my: pt.my, lon: pt.lon, lat: pt.lat, z: pt.z, hasZ: pt.hasZ, token: pt.token });
     return id;
+  }
+
+  function interpRawPoint(seg, r) {
+    if (r <= 1e-5) return seg.a;
+    if (r >= 1 - 1e-5) return seg.b;
+    const lon = seg.a.lon + r * (seg.b.lon - seg.a.lon);
+    const lat = seg.a.lat + r * (seg.b.lat - seg.a.lat);
+    const z = seg.a.z + r * (seg.b.z - seg.a.z);
+    const mx = seg.a.mx + r * (seg.b.mx - seg.a.mx);
+    const my = seg.a.my + r * (seg.b.my - seg.a.my);
+    const hasZ = seg.a.hasZ || seg.b.hasZ;
+    const token = hasZ
+      ? `${lon.toFixed(10)},${lat.toFixed(10)},${z.toFixed(3)}`
+      : `${lon.toFixed(10)},${lat.toFixed(10)}`;
+    return { lon, lat, z, mx, my, hasZ, token };
   }
 
   const edgeMap = new Map();
@@ -3093,20 +2998,21 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
       let edge = edgeMap.get(key);
       if (!edge) {
         const len = Math.hypot(nodes[b].mx - nodes[a].mx, nodes[b].my - nodes[a].my);
-        edge = { a, b, len, sources: new Set(), active: true, key };
+        edge = { a, b, len, sources: new Set(), active: true };
         edgeMap.set(key, edge);
       }
       edge.sources.add(seg.sourceIdx);
     }
   }
 
-  // 4. Tỉa tạm các đỉnh bậc 1 để duyệt mặt khép kín (nhưng mọi cạnh không thuộc Vùng nào sẽ được khôi phục 100% ở bước 6)
+  // 4. Tỉa các nhánh cụt (đỉnh bậc 1) để giữ lại nguyên vẹn dạng LineString
   const adjSet = Array.from({ length: nodes.length }, () => new Set());
   for (const edge of edgeMap.values()) {
     adjSet[edge.a].add(edge.b);
     adjSet[edge.b].add(edge.a);
   }
 
+  const danglingEdges = [];
   const queue = [];
   for (let i = 0; i < nodes.length; i += 1) {
     if (adjSet[i].size === 1) queue.push(i);
@@ -3119,7 +3025,10 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
     adjSet[v].delete(u);
     const key = `${Math.min(u, v)}:${Math.max(u, v)}`;
     const edge = edgeMap.get(key);
-    if (edge) edge.active = false;
+    if (edge && edge.active) {
+      edge.active = false;
+      danglingEdges.push(edge);
+    }
     if (adjSet[v].size === 1) queue.push(v);
   }
 
@@ -3136,7 +3045,6 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
 
   const visitedHalf = new Set();
   const polygons = [];
-  const coveredEdgeKeys = new Set();
 
   for (let u = 0; u < nodes.length; u += 1) {
     for (const v of adjSorted[u]) {
@@ -3171,7 +3079,6 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
       let signedArea = 0;
       let facePerimeter = 0;
       const sourceWeights = new Map();
-      const faceEdgeKeys = [];
       for (let i = 0; i < cycle.length; i += 1) {
         const nA = nodes[cycle[i]];
         const nB = nodes[cycle[(i + 1) % cycle.length]];
@@ -3179,7 +3086,6 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
         const segLen = Math.hypot(nB.mx - nA.mx, nB.my - nA.my);
         facePerimeter += segLen;
         const ek = `${Math.min(nA.id, nB.id)}:${Math.max(nA.id, nB.id)}`;
-        faceEdgeKeys.push(ek);
         const edge = edgeMap.get(ek);
         if (edge) {
           for (const sIdx of edge.sources) {
@@ -3188,8 +3094,9 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
         }
       }
       signedArea *= 0.5;
+      // Chỉ lấy mặt trong quay ngược chiều kim đồng hồ, bỏ mặt bao ngoài (diện tích âm) và bỏ khe hẹp siêu mảnh giữa 2 nét gần song song
       const avgWidth = facePerimeter > 0 ? (2 * signedArea) / facePerimeter : 0;
-      if (signedArea <= 0.1 || avgWidth < Math.min(snapTol * 0.5, 0.15)) continue;
+      if (signedArea <= 0.1 || avgWidth < snapTol * 0.8) continue;
 
       let bestSourceIdx = 0;
       let bestWeight = -1;
@@ -3200,7 +3107,6 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
         }
       }
 
-      for (const ek of faceEdgeKeys) coveredEdgeKeys.add(ek);
       const ringTokens = cycle.map(id => nodes[id].token);
       ringTokens.push(nodes[cycle[0]].token);
       polygons.push({
@@ -3211,21 +3117,13 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
     }
   }
 
-  // 6. BẢO ĐẢM KHÔNG BAO GIỜ MẤT NÉT: mọi cạnh chưa nằm trong bất kỳ Polygon nào (gồm nhánh cụt lẫn cạnh cầu nối giữa 2 thửa)
-  // đều được ghép liền mạch và giữ nguyên vẹn 100%!
-  const uncoveredEdges = [];
-  for (const edge of edgeMap.values()) {
-    if (!coveredEdgeKeys.has(edge.key)) {
-      uncoveredEdges.push(edge);
-    }
-  }
-
+  // Ghép các đoạn nhánh cụt nối tiếp nhau thành LineString liền mạch để không mất nét vẽ
   const danglingLines = [];
-  if (uncoveredEdges.length) {
+  if (danglingEdges.length) {
     const dAdj = new Map();
     const unused = new Set();
-    for (let i = 0; i < uncoveredEdges.length; i += 1) {
-      const e = uncoveredEdges[i];
+    for (let i = 0; i < danglingEdges.length; i += 1) {
+      const e = danglingEdges[i];
       unused.add(i);
       if (!dAdj.has(e.a)) dAdj.set(e.a, []);
       if (!dAdj.has(e.b)) dAdj.set(e.b, []);
@@ -3243,7 +3141,7 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
         if (!nextLink) break;
         unused.delete(nextLink.edgeIdx);
         if (!pickedAny) {
-          firstSource = Array.from(uncoveredEdges[nextLink.edgeIdx].sources)[0] ?? 0;
+          firstSource = Array.from(danglingEdges[nextLink.edgeIdx].sources)[0] ?? 0;
           pickedAny = true;
         }
         curr = nextLink.to;
@@ -3261,7 +3159,7 @@ function polygonizeNetworkToPolygons(sourceItems, snapTol = 0.45) {
     }
     for (const edgeIdx of Array.from(unused)) {
       if (!unused.has(edgeIdx)) continue;
-      buildChainFrom(uncoveredEdges[edgeIdx].a);
+      buildChainFrom(danglingEdges[edgeIdx].a);
     }
   }
 
@@ -3405,7 +3303,7 @@ function saveKml(overwrite, options = {}) {
       const polygonizeHandledIndices = new Set();
 
       if (lineToPolyMode === 'polygonize_network' && hasLineToPolyInCandidates) {
-        const { polygons, danglingLines } = polygonizeNetworkToPolygons(polygonizeCandidates, 0.45);
+        const { polygons, danglingLines } = polygonizeNetworkToPolygons(polygonizeCandidates, 0.25);
         if (polygons.length > 0) {
           const anchor = polygonizeCandidates[0].element;
           const parentContainer = anchor.parentNode;
